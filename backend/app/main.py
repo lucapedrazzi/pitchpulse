@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="PitchPulse API",
     description="Backend real-time per gestione campi da calcio modulari, bacheca e manutenzione",
-    version="0.4.0",
+    version="1.0.0",
     lifespan=lifespan,
 )
 
