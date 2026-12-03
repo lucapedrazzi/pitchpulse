@@ -15,6 +15,7 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_HOURS = 24
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+oauth2_optional_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 
 def hash_password(raw_password: str) -> str:
@@ -61,6 +62,24 @@ def get_current_user(
     if user is None:
         raise credentials_error
     return user
+
+
+def get_optional_current_user(
+    token: str | None = Depends(oauth2_optional_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Dependency opzionale: restituisce l'utente autenticato oppure None se anonimo/token invalido."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
+        user_id_str: str | None = payload.get("sub")
+        if user_id_str is None:
+            return None
+        user_id = int(user_id_str)
+    except (jwt.PyJWTError, ValueError):
+        return None
+    return db.get(User, user_id)
 
 
 def require_roles(*allowed_roles: UserRole):

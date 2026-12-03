@@ -1,10 +1,10 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Enum as SqlEnum, String
+from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
-from app.models.enums import UserRole
+from app.models.enums import PlayerPosition, UserRole
 
 
 class User(Base):
@@ -21,6 +21,13 @@ class User(Base):
         default=UserRole.PLAYER,
         nullable=False,
     )
+    preferred_position: Mapped[PlayerPosition] = mapped_column(
+        SqlEnum(PlayerPosition, name="player_position"),
+        default=PlayerPosition.JOLLY,
+        nullable=False,
+    )
+    city: Mapped[str] = mapped_column(String(100), default="Modena", nullable=False)
+    notify_open_matches: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     telegram_chat_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -11,6 +11,8 @@ ALLOWED_FORMATS = {5, 7, 9, 11}
 
 
 class PitchConfigCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     label: str = Field(..., min_length=2, max_length=150)
     format: int
     split_group: SplitGroup
@@ -30,6 +32,8 @@ class PitchConfigCreate(BaseModel):
 
 
 class PitchConfigUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     label: str | None = Field(default=None, min_length=2, max_length=150)
     requires_approval: bool | None = None
     price_per_hour: float | None = Field(default=None, gt=0)
@@ -55,6 +59,8 @@ class PitchConfigOut(BaseModel):
 
 
 class PhysicalPitchCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(..., min_length=2, max_length=120)
     surface_type: SurfaceType = SurfaceType.SYNTHETIC
     is_covered: bool = False
@@ -63,6 +69,8 @@ class PhysicalPitchCreate(BaseModel):
 
 
 class PhysicalPitchUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str | None = Field(default=None, min_length=2, max_length=120)
     surface_type: SurfaceType | None = None
     is_covered: bool | None = None
@@ -87,6 +95,8 @@ class PhysicalPitchOut(BaseModel):
 
 
 class CenterCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(..., min_length=2, max_length=150)
     city: str = Field(default="Modena", min_length=2, max_length=100)
     address: str = Field(..., min_length=5, max_length=255)
@@ -95,6 +105,8 @@ class CenterCreate(BaseModel):
 
 
 class CenterUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str | None = Field(default=None, min_length=2, max_length=150)
     city: str | None = Field(default=None, min_length=2, max_length=100)
     address: str | None = Field(default=None, min_length=5, max_length=255)

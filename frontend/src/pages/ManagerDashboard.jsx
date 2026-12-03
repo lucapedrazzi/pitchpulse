@@ -5,7 +5,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
 
 export default function ManagerDashboard() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const { lastEvent } = useLive();
 
   const [tab, setTab] = useState("splits");
@@ -64,6 +64,14 @@ export default function ManagerDashboard() {
     }
   }, [lastEvent, loadDashboard]);
 
+  if (loading) {
+    return (
+      <div className="page-container">
+        <p style={{ color: "var(--muted)" }}>Verifica sessione in corso...</p>
+      </div>
+    );
+  }
+
   if (!user || (user.role !== "CENTER_MANAGER" && user.role !== "PLATFORM_ADMIN")) {
     return (
       <div className="page-container">
@@ -106,7 +114,11 @@ export default function ManagerDashboard() {
   const handleCreateCenter = async (e) => {
     e.preventDefault();
     try {
-      await centersApi.create(newCenter);
+      await centersApi.create({
+        ...newCenter,
+        latitude: Number(newCenter.latitude),
+        longitude: Number(newCenter.longitude),
+      });
       setNewCenter({
         name: "",
         city: "Modena",
@@ -116,7 +128,10 @@ export default function ManagerDashboard() {
       });
       setFeedback({
         type: "success",
-        text: "Centro registrato! In attesa di approvazione collaborazione dall'Admin Rete.",
+        text:
+          user.role === "PLATFORM_ADMIN"
+            ? "Centro registrato e subito approvato sulla mappa cittadina!"
+            : "Centro registrato! In attesa di approvazione collaborazione dall'Admin Rete.",
       });
       loadDashboard();
     } catch (err) {
@@ -369,6 +384,7 @@ export default function ManagerDashboard() {
                     type="text"
                     className="form-control"
                     required
+                    minLength={2}
                     value={newCenter.name}
                     onChange={(e) => setNewCenter((c) => ({ ...c, name: e.target.value }))}
                   />
@@ -379,6 +395,7 @@ export default function ManagerDashboard() {
                     type="text"
                     className="form-control"
                     required
+                    minLength={5}
                     value={newCenter.address}
                     onChange={(e) => setNewCenter((c) => ({ ...c, address: e.target.value }))}
                   />
@@ -389,10 +406,13 @@ export default function ManagerDashboard() {
                     <input
                       type="number"
                       step="0.00001"
+                      required
+                      min={-90}
+                      max={90}
                       className="form-control"
                       value={newCenter.latitude}
                       onChange={(e) =>
-                        setNewCenter((c) => ({ ...c, latitude: Number(e.target.value) }))
+                        setNewCenter((c) => ({ ...c, latitude: e.target.value }))
                       }
                     />
                   </div>
@@ -401,10 +421,13 @@ export default function ManagerDashboard() {
                     <input
                       type="number"
                       step="0.00001"
+                      required
+                      min={-180}
+                      max={180}
                       className="form-control"
                       value={newCenter.longitude}
                       onChange={(e) =>
-                        setNewCenter((c) => ({ ...c, longitude: Number(e.target.value) }))
+                        setNewCenter((c) => ({ ...c, longitude: e.target.value }))
                       }
                     />
                   </div>
@@ -421,7 +444,17 @@ export default function ManagerDashboard() {
                 <ModenaMap
                   centers={myCenters}
                   pickMode
-                  pickedCoords={{ latitude: newCenter.latitude, longitude: newCenter.longitude }}
+                  pickedCoords={
+                    newCenter.latitude !== "" &&
+                    newCenter.longitude !== "" &&
+                    Number.isFinite(Number(newCenter.latitude)) &&
+                    Number.isFinite(Number(newCenter.longitude))
+                      ? {
+                          latitude: Number(newCenter.latitude),
+                          longitude: Number(newCenter.longitude),
+                        }
+                      : null
+                  }
                   onPickCoords={(coords) =>
                     setNewCenter((c) => ({
                       ...c,
@@ -548,6 +581,7 @@ export default function ManagerDashboard() {
                             className="form-control"
                             style={{ flex: "2 1 180px" }}
                             required
+                            minLength={2}
                             value={cForm.label}
                             onChange={(e) =>
                               setConfigForms((prev) => ({
@@ -592,6 +626,7 @@ export default function ManagerDashboard() {
                           </select>
                           <input
                             type="number"
+                            required
                             min={0}
                             max={99}
                             title="zone_start"
@@ -607,6 +642,7 @@ export default function ManagerDashboard() {
                           />
                           <input
                             type="number"
+                            required
                             min={1}
                             max={100}
                             title="zone_end"
@@ -622,6 +658,8 @@ export default function ManagerDashboard() {
                           />
                           <input
                             type="number"
+                            required
+                            step="0.5"
                             min={1}
                             title="Prezzo €/h"
                             className="form-control"
@@ -667,6 +705,7 @@ export default function ManagerDashboard() {
                     style={{ flex: "1 1 200px" }}
                     placeholder="Nome nuovo terreno (es. Campo C a 5)"
                     required
+                    minLength={2}
                     value={pForm.name}
                     onChange={(e) =>
                       setPitchForms((prev) => ({

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { centersApi, ticketsApi } from "../api/client.js";
 import PitchSvgMap from "../components/PitchSvgMap.jsx";
@@ -35,17 +35,22 @@ export default function MaintenancePage() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [photoFile, setPhotoFile] = useState(null);
+  const fileInputRef = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
   const loadCenters = useCallback(async () => {
-    const data = await centersApi.listApproved();
-    setCenters(data);
-    if (data.length > 0 && !selectedCenterId) {
-      setSelectedCenterId(String(data[0].id));
-      if (data[0].physical_pitches?.length > 0) {
-        setSelectedPitchId(String(data[0].physical_pitches[0].id));
+    try {
+      const data = await centersApi.listApproved();
+      setCenters(data);
+      if (data.length > 0 && !selectedCenterId) {
+        setSelectedCenterId(String(data[0].id));
+        if (data[0].physical_pitches?.length > 0) {
+          setSelectedPitchId(String(data[0].physical_pitches[0].id));
+        }
       }
+    } catch (err) {
+      setFeedback({ type: "error", text: err.message || "Errore nel caricamento dei centri." });
     }
   }, [selectedCenterId]);
 
@@ -54,8 +59,12 @@ export default function MaintenancePage() {
       setTickets([]);
       return;
     }
-    const data = await ticketsApi.list({ physical_pitch_id: selectedPitchId });
-    setTickets(data);
+    try {
+      const data = await ticketsApi.list({ physical_pitch_id: selectedPitchId });
+      setTickets(data);
+    } catch (err) {
+      setFeedback({ type: "error", text: err.message || "Errore nel caricamento dei ticket." });
+    }
   }, [selectedPitchId]);
 
   useEffect(() => {
@@ -115,8 +124,11 @@ export default function MaintenancePage() {
       setTitle("");
       setDescription("");
       setPhotoFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       setFeedback({ type: "success", text: "Segnalazione guasto inviata e registrata!" });
-      loadTickets();
+      await Promise.all([loadTickets(), loadCenters()]);
     } catch (err) {
       setFeedback({ type: "error", text: err.message });
     } finally {
@@ -128,7 +140,7 @@ export default function MaintenancePage() {
     try {
       await ticketsApi.remove(id);
       setFeedback({ type: "info", text: "Ticket eliminato." });
-      loadTickets();
+      await Promise.all([loadTickets(), loadCenters()]);
     } catch (err) {
       setFeedback({ type: "error", text: err.message });
     }
@@ -152,12 +164,17 @@ export default function MaintenancePage() {
             className="form-control"
             value={selectedCenterId}
             onChange={(e) => handleCenterChange(e.target.value)}
+            disabled={centers.length === 0}
           >
-            {centers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
+            {centers.length === 0 ? (
+              <option value="">Nessun centro disponibile</option>
+            ) : (
+              centers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))
+            )}
           </select>
         </div>
         <div className="form-group" style={{ marginBottom: 0, minWidth: "240px" }}>
@@ -166,12 +183,17 @@ export default function MaintenancePage() {
             className="form-control"
             value={selectedPitchId}
             onChange={(e) => setSelectedPitchId(e.target.value)}
+            disabled={pitches.length === 0}
           >
-            {pitches.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.status})
-              </option>
-            ))}
+            {pitches.length === 0 ? (
+              <option value="">Nessun terreno disponibile</option>
+            ) : (
+              pitches.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.status})
+                </option>
+              ))
+            )}
           </select>
         </div>
       </div>
@@ -259,6 +281,7 @@ export default function MaintenancePage() {
             <div className="form-group">
               <label className="form-label">Foto del guasto (JPG/PNG/WEBP, max 5 MB)</label>
               <input
+                ref={fileInputRef}
                 type="file"
                 accept=".jpg,.jpeg,.png,.webp"
                 className="form-control"
@@ -266,7 +289,11 @@ export default function MaintenancePage() {
               />
             </div>
 
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitting || !selectedPitchId}
+            >
               {submitting ? "Invio in corso..." : "Invia Segnalazione"}
             </button>
           </form>

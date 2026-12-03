@@ -7,7 +7,13 @@ from sqlalchemy.orm import Session, selectinload
 from app.database import get_db
 from app.models.booking import Booking, LobbyParticipant
 from app.models.center import Center, PhysicalPitch, PitchConfig
-from app.models.enums import BookingStatus, NotificationType, PartnershipStatus, UserRole
+from app.models.enums import (
+    BookingStatus,
+    NeededPosition,
+    NotificationType,
+    PartnershipStatus,
+    UserRole,
+)
 from app.models.user import User
 from app.schemas.booking import (
     BookingCreate,
@@ -23,6 +29,7 @@ from app.services.conflict_engine import (
     check_pitch_config_availability,
     get_day_availability_for_center,
 )
+from app.services.match_observer import LobbyOpenedEvent, match_event_publisher
 from app.services.notifier import create_and_push_notification
 from app.services.ws_manager import ws_manager
 
@@ -61,6 +68,7 @@ def _serialize_booking(booking: Booking) -> BookingOut:
         status=booking.status,
         open_lobby=booking.open_lobby,
         missing_players=booking.missing_players,
+        needed_position=booking.needed_position,
         needed_roles=booking.needed_roles,
         price_per_player=booking.price_per_player,
         notes=booking.notes,
@@ -75,6 +83,24 @@ def _serialize_booking(booking: Booking) -> BookingOut:
             )
             for p in booking.participants
         ],
+    )
+
+
+def _build_lobby_event(booking: Booking) -> LobbyOpenedEvent:
+    cfg = booking.pitch_config
+    pitch = cfg.physical_pitch
+    center = pitch.center
+    return LobbyOpenedEvent(
+        booking_id=booking.id,
+        organizer_id=booking.organizer_id,
+        center_name=center.name,
+        center_city=center.city,
+        pitch_label=cfg.label,
+        pitch_format=cfg.format,
+        start_time=booking.start_time,
+        missing_players=booking.missing_players,
+        needed_position=booking.needed_position,
+        already_participant_ids={p.user_id for p in booking.participants},
     )
 
 
@@ -101,6 +127,9 @@ def get_center_availability(
 def list_open_lobby_matches(
     format: int | None = Query(default=None, description="Filtra per formato (5, 7, 9, 11)"),
     center_id: int | None = Query(default=None, description="Filtra per centro sportivo"),
+    needed_position: NeededPosition | None = Query(
+        default=None, description="Filtra per ruolo cercato"
+    ),
     db: Session = Depends(get_db),
 ):
     """Bacheca 'Manca il Decimo': partite confermate con posti ancora disponibili."""
@@ -120,6 +149,8 @@ def list_open_lobby_matches(
         query = query.filter(PitchConfig.format == format)
     if center_id is not None:
         query = query.filter(PhysicalPitch.center_id == center_id)
+    if needed_position is not None:
+        query = query.filter(Booking.needed_position == needed_position)
 
     bookings = query.order_by(Booking.start_time.asc()).all()
     return [_serialize_booking(b) for b in bookings]
@@ -211,6 +242,7 @@ async def create_booking(
         status=initial_status,
         open_lobby=payload.open_lobby,
         missing_players=payload.missing_players if payload.open_lobby else 0,
+        needed_position=payload.needed_position,
         needed_roles=payload.needed_roles.strip() if payload.needed_roles else None,
         price_per_player=payload.price_per_player,
         notes=payload.notes.strip() if payload.notes else None,
@@ -237,10 +269,10 @@ async def create_booking(
             "booking_id": booking.id,
         },
     )
-    if booking.open_lobby and booking.status == BookingStatus.CONFIRMED:
-        await ws_manager.broadcast("LOBBY_UPDATED", {"booking_id": booking.id})
-
     loaded = _booking_query(db).filter(Booking.id == booking.id).one()
+    if booking.open_lobby and booking.status == BookingStatus.CONFIRMED:
+        await match_event_publisher.notify(_build_lobby_event(loaded), db)
+
     return _serialize_booking(loaded)
 
 
@@ -311,10 +343,10 @@ async def decide_split_request(
             "booking_id": booking.id,
         },
     )
-    if booking.open_lobby and booking.status == BookingStatus.CONFIRMED:
-        await ws_manager.broadcast("LOBBY_UPDATED", {"booking_id": booking.id})
-
     loaded = _booking_query(db).filter(Booking.id == booking.id).one()
+    if booking.open_lobby and booking.status == BookingStatus.CONFIRMED:
+        await match_event_publisher.notify(_build_lobby_event(loaded), db)
+
     return _serialize_booking(loaded)
 
 
@@ -340,6 +372,9 @@ async def update_booking(
             detail="Impossibile modificare una prenotazione annullata o rifiutata",
         )
 
+    prev_open_lobby = booking.open_lobby
+    prev_needed_position = booking.needed_position
+
     updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():
         setattr(booking, field, value.strip() if isinstance(value, str) else value)
@@ -351,9 +386,16 @@ async def update_booking(
         )
 
     db.commit()
-    await ws_manager.broadcast("LOBBY_UPDATED", {"booking_id": booking.id})
-
     loaded = _booking_query(db).filter(Booking.id == booking.id).one()
+    if (
+        loaded.status == BookingStatus.CONFIRMED
+        and loaded.open_lobby
+        and (not prev_open_lobby or loaded.needed_position != prev_needed_position)
+    ):
+        await match_event_publisher.notify(_build_lobby_event(loaded), db)
+    else:
+        await ws_manager.broadcast("LOBBY_UPDATED", {"booking_id": booking.id})
+
     return _serialize_booking(loaded)
 
 
@@ -499,13 +541,17 @@ async def leave_lobby_match(
             detail="Non risulti iscritto a questa partita",
         )
 
+    prev_open_lobby = booking.open_lobby
     db.delete(participant)
     booking.missing_players += 1
     if booking.status == BookingStatus.CONFIRMED:
         booking.open_lobby = True
     db.commit()
 
-    await ws_manager.broadcast("LOBBY_UPDATED", {"booking_id": booking.id})
-
     loaded = _booking_query(db).filter(Booking.id == booking.id).one()
+    if not prev_open_lobby and loaded.open_lobby and loaded.status == BookingStatus.CONFIRMED:
+        await match_event_publisher.notify(_build_lobby_event(loaded), db)
+    else:
+        await ws_manager.broadcast("LOBBY_UPDATED", {"booking_id": booking.id})
+
     return _serialize_booking(loaded)

@@ -1,11 +1,14 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.models.enums import TicketCategory, TicketSeverity, TicketStatus
+from app.services.conflict_engine import ensure_utc
 
 
 class TicketUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     title: str | None = Field(default=None, min_length=3, max_length=150)
     description: str | None = Field(default=None, min_length=5, max_length=1000)
     category: TicketCategory | None = None
@@ -30,3 +33,7 @@ class TicketOut(BaseModel):
     coord_y: float
     photo_url: str | None
     created_at: datetime
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        return ensure_utc(value).isoformat()

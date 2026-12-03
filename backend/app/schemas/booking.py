@@ -1,17 +1,20 @@
 from datetime import datetime, timedelta
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
-from app.models.enums import BookingStatus, SplitGroup
+from app.models.enums import BookingStatus, NeededPosition, SplitGroup
 from app.services.conflict_engine import ensure_utc
 
 
 class BookingCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     pitch_config_id: int
     start_time: datetime
     end_time: datetime
     open_lobby: bool = False
     missing_players: int = Field(default=0, ge=0, le=21)
+    needed_position: NeededPosition = NeededPosition.ANY
     needed_roles: str | None = Field(default=None, max_length=200)
     price_per_player: float | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=500)
@@ -33,19 +36,26 @@ class BookingCreate(BaseModel):
 
 
 class BookingUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     open_lobby: bool | None = None
     missing_players: int | None = Field(default=None, ge=0, le=21)
+    needed_position: NeededPosition | None = None
     needed_roles: str | None = Field(default=None, max_length=200)
     price_per_player: float | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=500)
 
 
 class SplitDecision(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     approve: bool
     manager_note: str | None = Field(default=None, max_length=300)
 
 
 class LobbyJoinRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     chosen_role: str = Field(default="Movimento", min_length=2, max_length=80)
 
 
@@ -55,6 +65,10 @@ class LobbyParticipantOut(BaseModel):
     user_name: str
     chosen_role: str
     joined_at: datetime
+
+    @field_serializer("joined_at")
+    def serialize_joined_at(self, value: datetime) -> str:
+        return ensure_utc(value).isoformat()
 
 
 class BookingOut(BaseModel):
@@ -74,11 +88,16 @@ class BookingOut(BaseModel):
     status: BookingStatus
     open_lobby: bool
     missing_players: int
+    needed_position: NeededPosition
     needed_roles: str | None
     price_per_player: float | None
     notes: str | None
     created_at: datetime
     participants: list[LobbyParticipantOut] = []
+
+    @field_serializer("start_time", "end_time", "created_at")
+    def serialize_utc_datetimes(self, value: datetime) -> str:
+        return ensure_utc(value).isoformat()
 
 
 class SlotAvailabilityOut(BaseModel):
@@ -86,6 +105,10 @@ class SlotAvailabilityOut(BaseModel):
     end_time: datetime
     status: str  # AVAILABLE | PENDING_APPROVAL | UNAVAILABLE
     reason: str | None = None
+
+    @field_serializer("start_time", "end_time")
+    def serialize_slot_datetimes(self, value: datetime) -> str:
+        return ensure_utc(value).isoformat()
 
 
 class PitchConfigAvailabilityOut(BaseModel):

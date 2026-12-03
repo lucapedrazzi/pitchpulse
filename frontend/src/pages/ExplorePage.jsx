@@ -8,8 +8,12 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
 
 function getTomorrowIso() {
-  const d = new Date(Date.now() + 86400000);
-  return d.toISOString().slice(0, 10);
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 export default function ExplorePage() {
@@ -28,10 +32,12 @@ export default function ExplorePage() {
   const [loadingCenters, setLoadingCenters] = useState(true);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
   const [modalTarget, setModalTarget] = useState(null);
 
   const loadCenters = useCallback(async () => {
     setLoadingCenters(true);
+    setError("");
     try {
       const data = await centersApi.listApproved({
         format: formatFilter,
@@ -43,6 +49,8 @@ export default function ExplorePage() {
         if (prev && data.some((c) => c.id === prev)) return prev;
         return data[0].id;
       });
+    } catch (err) {
+      setError(err.message || "Errore nel caricamento dei centri sportivi.");
     } finally {
       setLoadingCenters(false);
     }
@@ -53,12 +61,13 @@ export default function ExplorePage() {
   }, [loadCenters]);
 
   const loadCenterSchedule = useCallback(async () => {
-    if (!selectedCenterId) {
+    if (!selectedCenterId || !targetDate) {
       setAvailability([]);
       setWeather(null);
       return;
     }
     setLoadingSlots(true);
+    setError("");
     try {
       const [availData, weatherData] = await Promise.all([
         bookingsApi.getAvailability(selectedCenterId, targetDate),
@@ -66,6 +75,9 @@ export default function ExplorePage() {
       ]);
       setAvailability(availData);
       setWeather(weatherData);
+    } catch (err) {
+      setError(err.message || "Errore nel caricamento della disponibilità.");
+      setAvailability([]);
     } finally {
       setLoadingSlots(false);
     }
@@ -149,12 +161,15 @@ export default function ExplorePage() {
           <label className="form-label">Data partita</label>
           <input
             type="date"
+            required
             className="form-control"
             value={targetDate}
-            onChange={(e) => setTargetDate(e.target.value)}
+            onChange={(e) => setTargetDate(e.target.value || getTomorrowIso())}
           />
         </div>
       </div>
+
+      {error && <div className="alert alert-error">{error}</div>}
 
       {feedback && (
         <div className="alert alert-success" style={{ display: "flex", justifyContent: "space-between" }}>
@@ -272,7 +287,11 @@ export default function ExplorePage() {
                         key={alt.pitch_config_id}
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => setSelectedCenterId(alt.center_id)}
+                        onClick={() => {
+                          setFormatFilter("");
+                          setCoveredFilter("");
+                          setSelectedCenterId(alt.center_id);
+                        }}
                       >
                         {alt.center_name} · {alt.label} (€{alt.price_per_hour}/h)
                       </button>
@@ -336,7 +355,7 @@ export default function ExplorePage() {
                           disabled={slot.status !== "AVAILABLE"}
                           onClick={() => handleSlotClick(cfg, slot)}
                         >
-                          <div>{hourLabel}</div>
+                          <div>{hourLabel} UTC</div>
                           <div style={{ fontSize: "0.7rem", fontWeight: 500 }}>
                             {slot.status === "AVAILABLE"
                               ? "Libero"

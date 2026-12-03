@@ -3,14 +3,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models.booking import Booking
-from app.models.center import PhysicalPitch, PitchConfig
+from app.models.center import Center, PhysicalPitch, PitchConfig
 from app.models.enums import (
     BookingStatus,
     NotificationType,
+    PartnershipStatus,
     PitchStatus,
     TicketCategory,
     TicketSeverity,
@@ -20,7 +22,7 @@ from app.models.enums import (
 from app.models.maintenance import MaintenanceTicket
 from app.models.user import User
 from app.schemas.ticket import TicketOut, TicketUpdate
-from app.security import get_current_user
+from app.security import get_current_user, get_optional_current_user
 from app.services.conflict_engine import is_night_slot
 from app.services.notifier import create_and_push_notification
 from app.services.ws_manager import ws_manager
@@ -40,7 +42,10 @@ def _ticket_query(db: Session):
     )
 
 
-def _serialize_ticket(ticket: MaintenanceTicket) -> TicketOut:
+def _serialize_ticket(
+    ticket: MaintenanceTicket,
+    include_reporter_name: bool = True,
+) -> TicketOut:
     pitch = ticket.physical_pitch
     center = pitch.center
     return TicketOut(
@@ -50,7 +55,7 @@ def _serialize_ticket(ticket: MaintenanceTicket) -> TicketOut:
         center_id=center.id,
         center_name=center.name,
         reporter_id=ticket.reporter_id,
-        reporter_name=ticket.reporter.full_name,
+        reporter_name=ticket.reporter.full_name if include_reporter_name else "Utente registrato",
         category=ticket.category,
         severity=ticket.severity,
         status=ticket.status,
@@ -199,12 +204,25 @@ def list_tickets(
     physical_pitch_id: int | None = Query(default=None),
     status_filter: TicketStatus | None = Query(default=None, alias="status"),
     severity: TicketSeverity | None = Query(default=None),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """Elenca i ticket di manutenzione filtrabili per centro, campo, stato o gravità."""
-    query = _ticket_query(db).join(
-        PhysicalPitch, MaintenanceTicket.physical_pitch_id == PhysicalPitch.id
+    query = (
+        _ticket_query(db)
+        .join(PhysicalPitch, MaintenanceTicket.physical_pitch_id == PhysicalPitch.id)
+        .join(Center, PhysicalPitch.center_id == Center.id)
     )
+    if current_user is None or current_user.role == UserRole.PLAYER:
+        query = query.filter(Center.partnership_status == PartnershipStatus.APPROVED)
+    elif current_user.role == UserRole.CENTER_MANAGER:
+        query = query.filter(
+            or_(
+                Center.partnership_status == PartnershipStatus.APPROVED,
+                Center.manager_id == current_user.id,
+            )
+        )
+
     if center_id is not None:
         query = query.filter(PhysicalPitch.center_id == center_id)
     if physical_pitch_id is not None:
@@ -215,16 +233,30 @@ def list_tickets(
         query = query.filter(MaintenanceTicket.severity == severity)
 
     tickets = query.order_by(MaintenanceTicket.created_at.desc()).all()
-    return [_serialize_ticket(t) for t in tickets]
+    return [_serialize_ticket(t, include_reporter_name=(current_user is not None)) for t in tickets]
 
 
 @router.get("/{ticket_id}", response_model=TicketOut)
-def get_ticket_detail(ticket_id: int, db: Session = Depends(get_db)):
+def get_ticket_detail(
+    ticket_id: int,
+    current_user: User | None = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
     """Dettaglio completo di una singola segnalazione guasto."""
     ticket = _ticket_query(db).filter(MaintenanceTicket.id == ticket_id).first()
     if ticket is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket non trovato")
-    return _serialize_ticket(ticket)
+
+    center = ticket.physical_pitch.center
+    if center.partnership_status != PartnershipStatus.APPROVED:
+        is_allowed = current_user is not None and (
+            current_user.role == UserRole.PLATFORM_ADMIN
+            or (current_user.role == UserRole.CENTER_MANAGER and center.manager_id == current_user.id)
+        )
+        if not is_allowed:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket non trovato")
+
+    return _serialize_ticket(ticket, include_reporter_name=(current_user is not None))
 
 
 @router.post("", response_model=TicketOut, status_code=status.HTTP_201_CREATED)
@@ -245,6 +277,19 @@ async def create_ticket(
     Solo lo staff dell'impianto può applicare subito una gravità bloccante; i giocatori
     aprono sempre con gravità LOW in attesa di verifica tecnica.
     """
+    clean_title = title.strip()
+    clean_description = description.strip()
+    if len(clean_title) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Il titolo deve contenere almeno 3 caratteri validi",
+        )
+    if len(clean_description) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="La descrizione deve contenere almeno 5 caratteri validi",
+        )
+
     pitch = (
         db.query(PhysicalPitch)
         .options(selectinload(PhysicalPitch.center))
@@ -265,8 +310,8 @@ async def create_ticket(
         category=category,
         severity=effective_severity,
         status=TicketStatus.OPEN,
-        title=title.strip(),
-        description=description.strip(),
+        title=clean_title,
+        description=clean_description,
         coord_x=coord_x,
         coord_y=coord_y,
         photo_url=photo_url,

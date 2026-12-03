@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext.jsx";
 
 const DEMO_ACCOUNTS = [
   { label: "Giocatore 1 (Luca)", email: "luca@studenti.unimore.it" },
-  { label: "Giocatore 2 (Matteo)", email: "matteo@studenti.unimore.it" },
+  { label: "Giocatore 2 (Matteo · Portiere)", email: "matteo@studenti.unimore.it" },
   { label: "Gestore CUS Modena", email: "gestore.cus@pitchpulse.it" },
   { label: "Admin Rete", email: "admin@pitchpulse.it" },
 ];
@@ -18,6 +18,9 @@ export default function AuthPage() {
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState("PLAYER");
+  const [preferredPosition, setPreferredPosition] = useState("JOLLY");
+  const [city, setCity] = useState("Modena");
+  const [notifyOpenMatches, setNotifyOpenMatches] = useState(true);
   const [telegramChatId, setTelegramChatId] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -35,6 +38,9 @@ export default function AuthPage() {
           password,
           full_name: fullName,
           role,
+          preferred_position: preferredPosition,
+          city: city || "Modena",
+          notify_open_matches: notifyOpenMatches,
           telegram_chat_id: telegramChatId || null,
         });
       }
@@ -66,14 +72,20 @@ export default function AuthPage() {
           <button
             type="button"
             className={`tab-btn ${mode === "login" ? "active" : ""}`}
-            onClick={() => setMode("login")}
+            onClick={() => {
+              setMode("login");
+              setError("");
+            }}
           >
             Accedi
           </button>
           <button
             type="button"
             className={`tab-btn ${mode === "register" ? "active" : ""}`}
-            onClick={() => setMode("register")}
+            onClick={() => {
+              setMode("register");
+              setError("");
+            }}
           >
             Registrati
           </button>
@@ -90,6 +102,7 @@ export default function AuthPage() {
                   type="text"
                   className="form-control"
                   required
+                  minLength={2}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                 />
@@ -104,6 +117,43 @@ export default function AuthPage() {
                   <option value="PLAYER">Giocatore</option>
                   <option value="CENTER_MANAGER">Gestore Centro Sportivo</option>
                 </select>
+              </div>
+              <div className="grid-2" style={{ gap: "0.65rem" }}>
+                <div className="form-group">
+                  <label className="form-label">Ruolo Preferito in Campo</label>
+                  <select
+                    className="form-control"
+                    value={preferredPosition}
+                    onChange={(e) => setPreferredPosition(e.target.value)}
+                  >
+                    <option value="PORTIERE">Portiere</option>
+                    <option value="DIFENSORE">Difensore</option>
+                    <option value="CENTROCAMPISTA">Centrocampista</option>
+                    <option value="ATTACCANTE">Attaccante</option>
+                    <option value="JOLLY">Jolly (Qualsiasi ruolo)</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Città</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    required
+                    minLength={2}
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.88rem", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={notifyOpenMatches}
+                    onChange={(e) => setNotifyOpenMatches(e.target.checked)}
+                  />
+                  <span>Avvisami quando in città manca il mio ruolo (&ldquo;Manca il Decimo&rdquo;)</span>
+                </label>
               </div>
             </>
           )}

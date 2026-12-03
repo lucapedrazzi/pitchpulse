@@ -48,7 +48,7 @@ export function LiveProvider({ children }) {
 
   // Connessione WebSocket persistente con riconnessione automatica e keepalive ping
   useEffect(() => {
-    let ws = null;
+    let activeWs = null;
     let reconnectTimer = null;
     let pingTimer = null;
     let isDisposed = false;
@@ -60,43 +60,53 @@ export function LiveProvider({ children }) {
       const url = `${protocol}//${window.location.host}/ws${query}`;
 
       setWsStatus("connecting");
-      ws = new WebSocket(url);
+      const socket = new WebSocket(url);
+      activeWs = socket;
 
-      ws.onopen = () => {
+      socket.onopen = () => {
+        if (isDisposed || activeWs !== socket) return;
         setWsStatus("connected");
         pingTimer = setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send("ping");
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send("ping");
           }
         }, 25000);
       };
 
-      ws.onmessage = (event) => {
+      socket.onmessage = (event) => {
+        if (isDisposed || activeWs !== socket) return;
         if (event.data === "pong") return;
         try {
           const parsed = JSON.parse(event.data);
           setLastEvent({ ...parsed, ts: Date.now() });
 
           if (parsed.type === "NOTIFICATION" && parsed.data) {
-            setNotifications((prev) => [parsed.data, ...prev].slice(0, 50));
-            setUnreadCount((prev) => prev + 1);
-            showToast(parsed.data.message);
+            const incoming = parsed.data;
+            setNotifications((prev) => {
+              if (incoming.id !== undefined && prev.some((n) => n.id === incoming.id)) {
+                return prev;
+              }
+              setUnreadCount((count) => count + 1);
+              return [incoming, ...prev].slice(0, 50);
+            });
+            showToast(incoming.message);
           }
         } catch {
           // Ignora frame testuali non JSON
         }
       };
 
-      ws.onclose = () => {
-        setWsStatus("disconnected");
+      socket.onclose = () => {
         if (pingTimer) clearInterval(pingTimer);
-        if (!isDisposed) {
-          reconnectTimer = setTimeout(connect, 3000);
-        }
+        if (isDisposed || activeWs !== socket) return;
+        setWsStatus("disconnected");
+        reconnectTimer = setTimeout(connect, 3000);
       };
 
-      ws.onerror = () => {
-        ws?.close();
+      socket.onerror = () => {
+        if (activeWs === socket) {
+          socket.close();
+        }
       };
     };
 
@@ -106,11 +116,13 @@ export function LiveProvider({ children }) {
       isDisposed = true;
       if (pingTimer) clearInterval(pingTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (ws) ws.close();
+      if (activeWs) activeWs.close();
     };
   }, [token, showToast]);
 
   const markRead = async (id) => {
+    const target = notifications.find((n) => n.id === id);
+    if (!target || target.is_read) return;
     await notificationsApi.markRead(id);
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, is_read: true } : n))

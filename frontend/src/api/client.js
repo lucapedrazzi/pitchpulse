@@ -90,6 +90,11 @@ export const authApi = {
     apiFetch(`/api/auth/me/telegram${buildQuery({ telegram_chat_id: chatId || "" })}`, {
       method: "PATCH",
     }),
+  updatePreferences: (payload) =>
+    apiFetch("/api/auth/me/preferences", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const centersApi = {

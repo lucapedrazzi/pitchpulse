@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { bookingsApi, centersApi } from "../api/client.js";
+import { authApi, bookingsApi, centersApi } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
+
+const POSITION_BADGES = {
+  ANY: "Qualsiasi ruolo",
+  PORTIERE: "Portiere",
+  DIFENSORE: "Difensore",
+  CENTROCAMPISTA: "Centrocampista",
+  ATTACCANTE: "Attaccante",
+};
 
 const STATUS_BADGES = {
   CONFIRMED: { cls: "badge-green", label: "Confermata" },
@@ -13,7 +21,7 @@ const STATUS_BADGES = {
 };
 
 export default function LobbyPage() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { lastEvent } = useLive();
   const navigate = useNavigate();
 
@@ -23,21 +31,39 @@ export default function LobbyPage() {
   const [centers, setCenters] = useState([]);
   const [formatFilter, setFormatFilter] = useState("");
   const [centerFilter, setCenterFilter] = useState("");
+  const [positionFilter, setPositionFilter] = useState("");
   const [roleInputs, setRoleInputs] = useState({});
+  const [prefPos, setPrefPos] = useState("JOLLY");
+  const [prefCity, setPrefCity] = useState("Modena");
+  const [prefNotify, setPrefNotify] = useState(true);
+  const [savingPref, setSavingPref] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({
     open_lobby: false,
     missing_players: 1,
+    needed_position: "ANY",
     needed_roles: "",
     price_per_player: 5,
     notes: "",
   });
   const [message, setMessage] = useState({ type: "", text: "" });
 
+  useEffect(() => {
+    if (user) {
+      setPrefPos(user.preferred_position || "JOLLY");
+      setPrefCity(user.city || "Modena");
+      setPrefNotify(Boolean(user.notify_open_matches));
+    }
+  }, [user]);
+
   const loadData = useCallback(async () => {
     try {
       const [lobbyData, centerData] = await Promise.all([
-        bookingsApi.listLobby({ format: formatFilter, center_id: centerFilter }),
+        bookingsApi.listLobby({
+          format: formatFilter,
+          center_id: centerFilter,
+          needed_position: positionFilter,
+        }),
         centersApi.listApproved(),
       ]);
       setMatches(lobbyData);
@@ -52,7 +78,7 @@ export default function LobbyPage() {
     } catch (err) {
       setMessage({ type: "error", text: err.message });
     }
-  }, [formatFilter, centerFilter, user]);
+  }, [formatFilter, centerFilter, positionFilter, user]);
 
   useEffect(() => {
     loadData();
@@ -70,7 +96,15 @@ export default function LobbyPage() {
       navigate("/auth");
       return;
     }
-    const chosenRole = roleInputs[bookingId] || "Movimento";
+    const rawRole = (roleInputs[bookingId] || "").trim();
+    if (rawRole.length === 1) {
+      setMessage({
+        type: "error",
+        text: "Inserisci un ruolo di almeno 2 caratteri (oppure lascia vuoto per 'Movimento').",
+      });
+      return;
+    }
+    const chosenRole = rawRole || "Movimento";
     setMessage({ type: "", text: "" });
     try {
       await bookingsApi.joinLobby(bookingId, chosenRole);
@@ -97,10 +131,33 @@ export default function LobbyPage() {
     setEditForm({
       open_lobby: booking.open_lobby,
       missing_players: booking.missing_players || 1,
+      needed_position: booking.needed_position || "ANY",
       needed_roles: booking.needed_roles || "",
-      price_per_player: booking.price_per_player ?? 5,
+      price_per_player: booking.price_per_player ?? "",
       notes: booking.notes || "",
     });
+  };
+
+  const handleSavePreferences = async (e) => {
+    e.preventDefault();
+    setSavingPref(true);
+    setMessage({ type: "", text: "" });
+    try {
+      await authApi.updatePreferences({
+        preferred_position: prefPos,
+        city: prefCity,
+        notify_open_matches: prefNotify,
+      });
+      await refreshUser();
+      setMessage({
+        type: "success",
+        text: "Preferenze ruolo e notifiche Observer aggiornate!",
+      });
+    } catch (err) {
+      setMessage({ type: "error", text: err.message });
+    } finally {
+      setSavingPref(false);
+    }
   };
 
   const handleSaveEdit = async (e, bookingId) => {
@@ -109,7 +166,8 @@ export default function LobbyPage() {
       await bookingsApi.update(bookingId, {
         ...editForm,
         missing_players: editForm.open_lobby ? Number(editForm.missing_players) : 0,
-        price_per_player: Number(editForm.price_per_player),
+        price_per_player:
+          editForm.price_per_player === "" ? null : Number(editForm.price_per_player),
       });
       setEditingId(null);
       setMessage({ type: "success", text: "Prenotazione aggiornata!" });
@@ -159,6 +217,56 @@ export default function LobbyPage() {
 
       {message.text && <div className={`alert alert-${message.type}`}>{message.text}</div>}
 
+      {user && (
+        <form onSubmit={handleSavePreferences} className="card filters-bar">
+          <div className="form-group" style={{ marginBottom: 0, minWidth: "190px" }}>
+            <label className="form-label">Il tuo Ruolo Preferito</label>
+            <select
+              className="form-control"
+              value={prefPos}
+              onChange={(e) => setPrefPos(e.target.value)}
+            >
+              <option value="PORTIERE">Portiere</option>
+              <option value="DIFENSORE">Difensore</option>
+              <option value="CENTROCAMPISTA">Centrocampista</option>
+              <option value="ATTACCANTE">Attaccante</option>
+              <option value="JOLLY">Jolly (Tutti i ruoli)</option>
+            </select>
+          </div>
+          <div className="form-group" style={{ marginBottom: 0, minWidth: "150px" }}>
+            <label className="form-label">Città notifiche</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              className="form-control"
+              value={prefCity}
+              onChange={(e) => setPrefCity(e.target.value)}
+            />
+          </div>
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.45rem",
+              fontSize: "0.86rem",
+              cursor: "pointer",
+              paddingBottom: "0.45rem",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={prefNotify}
+              onChange={(e) => setPrefNotify(e.target.checked)}
+            />
+            <span>Ricevi notifiche quando manca il mio ruolo</span>
+          </label>
+          <button type="submit" className="btn btn-secondary btn-sm" disabled={savingPref}>
+            {savingPref ? "Salvataggio..." : "Salva Preferenze"}
+          </button>
+        </form>
+      )}
+
       {tab === "lobby" && (
         <>
           <div className="card filters-bar">
@@ -191,6 +299,20 @@ export default function LobbyPage() {
                 ))}
               </select>
             </div>
+            <div className="form-group" style={{ marginBottom: 0, minWidth: "170px" }}>
+              <label className="form-label">Ruolo cercato</label>
+              <select
+                className="form-control"
+                value={positionFilter}
+                onChange={(e) => setPositionFilter(e.target.value)}
+              >
+                <option value="">Tutti i ruoli</option>
+                <option value="PORTIERE">Portiere</option>
+                <option value="DIFENSORE">Difensore</option>
+                <option value="CENTROCAMPISTA">Centrocampista</option>
+                <option value="ATTACCANTE">Attaccante</option>
+              </select>
+            </div>
           </div>
 
           {matches.length === 0 ? (
@@ -209,7 +331,12 @@ export default function LobbyPage() {
                 return (
                   <div key={m.id} className="card" style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
                     <div className="card-header" style={{ marginBottom: 0 }}>
-                      <span className="badge badge-blue">Calcio a {m.pitch_format}</span>
+                      <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                        <span className="badge badge-blue">Calcio a {m.pitch_format}</span>
+                        <span className="badge badge-green">
+                          Cerca: {POSITION_BADGES[m.needed_position] || m.needed_position}
+                        </span>
+                      </div>
                       <span className="badge badge-amber">
                         Mancano {m.missing_players} giocatori
                       </span>
@@ -383,6 +510,7 @@ export default function LobbyPage() {
                               <label className="form-label">Giocatori mancanti</label>
                               <input
                                 type="number"
+                                required
                                 min={1}
                                 max={21}
                                 className="form-control"
@@ -393,13 +521,43 @@ export default function LobbyPage() {
                               />
                             </div>
                             <div className="form-group">
-                              <label className="form-label">Ruoli cercati</label>
+                              <label className="form-label">Ruolo prioritario (Observer)</label>
+                              <select
+                                className="form-control"
+                                value={editForm.needed_position}
+                                onChange={(e) =>
+                                  setEditForm((f) => ({ ...f, needed_position: e.target.value }))
+                                }
+                              >
+                                <option value="PORTIERE">Portiere</option>
+                                <option value="DIFENSORE">Difensore</option>
+                                <option value="CENTROCAMPISTA">Centrocampista</option>
+                                <option value="ATTACCANTE">Attaccante</option>
+                                <option value="ANY">Qualsiasi ruolo</option>
+                              </select>
+                            </div>
+                            <div className="form-group">
+                              <label className="form-label">Dettagli ruoli cercati</label>
                               <input
                                 type="text"
                                 className="form-control"
                                 value={editForm.needed_roles}
                                 onChange={(e) =>
                                   setEditForm((f) => ({ ...f, needed_roles: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="form-group">
+                              <label className="form-label">Quota stimata per giocatore (€)</label>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                placeholder="Opzionale"
+                                className="form-control"
+                                value={editForm.price_per_player}
+                                onChange={(e) =>
+                                  setEditForm((f) => ({ ...f, price_per_player: e.target.value }))
                                 }
                               />
                             </div>

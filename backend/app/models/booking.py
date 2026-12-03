@@ -4,7 +4,7 @@ from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, Float, ForeignKey, In
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
-from app.models.enums import BookingStatus
+from app.models.enums import BookingStatus, NeededPosition
 
 
 class Booking(Base):
@@ -24,6 +24,11 @@ class Booking(Base):
     )
     open_lobby: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     missing_players: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    needed_position: Mapped[NeededPosition] = mapped_column(
+        SqlEnum(NeededPosition, name="needed_position"),
+        default=NeededPosition.ANY,
+        nullable=False,
+    )
     needed_roles: Mapped[str | None] = mapped_column(String(200), nullable=True)
     price_per_player: Mapped[float | None] = mapped_column(Float, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)

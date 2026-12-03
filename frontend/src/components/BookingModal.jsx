@@ -11,6 +11,7 @@ export default function BookingModal({
 }) {
   const [openLobby, setOpenLobby] = useState(false);
   const [missingPlayers, setMissingPlayers] = useState(1);
+  const [neededPosition, setNeededPosition] = useState("PORTIERE");
   const [neededRoles, setNeededRoles] = useState("1 Portiere");
   const [pricePerPlayer, setPricePerPlayer] = useState(
     Number((configAvailability.price_per_hour / (configAvailability.format * 2)).toFixed(1))
@@ -38,6 +39,7 @@ export default function BookingModal({
         end_time: slot.end_time,
         open_lobby: openLobby,
         missing_players: openLobby ? Number(missingPlayers) : 0,
+        needed_position: openLobby ? neededPosition : "ANY",
         needed_roles: openLobby ? neededRoles : null,
         price_per_player: openLobby ? Number(pricePerPlayer) : null,
         notes: notes || null,
@@ -112,7 +114,24 @@ export default function BookingModal({
                 />
               </div>
               <div className="form-group">
-                <label className="form-label">Ruoli cercati</label>
+                <label className="form-label">Ruolo prioritario cercato (Notifica Observer)</label>
+                <select
+                  className="form-control"
+                  value={neededPosition}
+                  onChange={(e) => setNeededPosition(e.target.value)}
+                >
+                  <option value="PORTIERE">Portiere</option>
+                  <option value="DIFENSORE">Difensore</option>
+                  <option value="CENTROCAMPISTA">Centrocampista</option>
+                  <option value="ATTACCANTE">Attaccante</option>
+                  <option value="ANY">Qualsiasi ruolo</option>
+                </select>
+                <small style={{ color: "var(--muted)", fontSize: "0.76rem" }}>
+                  I giocatori iscritti a {center.city} con questo ruolo riceveranno una notifica live.
+                </small>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Dettagli ruoli cercati (testo libero)</label>
                 <input
                   type="text"
                   className="form-control"

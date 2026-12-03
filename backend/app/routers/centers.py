@@ -17,7 +17,7 @@ from app.schemas.center import (
     PitchConfigOut,
     PitchConfigUpdate,
 )
-from app.security import require_roles
+from app.security import get_optional_current_user, require_roles
 
 router = APIRouter(prefix="/api/centers", tags=["centers & pitches"])
 
@@ -96,11 +96,21 @@ def list_all_centers_admin(
 
 
 @router.get("/{center_id}", response_model=CenterOut)
-def get_center_detail(center_id: int, db: Session = Depends(get_db)):
-    """Dettaglio completo di un singolo centro sportivo con terreni e configurazioni."""
+def get_center_detail(
+    center_id: int,
+    current_user: User | None = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    """Dettaglio completo di un singolo centro sportivo (visibile solo se APPROVED, o a gestore/admin)."""
     center = _query_centers_with_pitches(db).filter(Center.id == center_id).first()
     if center is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
+    if center.partnership_status != PartnershipStatus.APPROVED:
+        is_owner = current_user is not None and (
+            current_user.role == UserRole.PLATFORM_ADMIN or center.manager_id == current_user.id
+        )
+        if not is_owner:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
     return center
 
 

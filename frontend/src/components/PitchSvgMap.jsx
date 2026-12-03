@@ -67,10 +67,22 @@ export default function PitchSvgMap({
           <line x1="33" y1="3" x2="33" y2="62" />
           <line x1="66" y1="3" x2="66" y2="62" />
         </g>
-        <g fill="rgba(255,255,255,0.75)" fontSize="2.7" fontWeight="600">
-          <text x="6" y="7">Settore A / Nord (0–33)</text>
-          <text x="39" y="7">Settore B (33–66)</text>
-          <text x="70" y="7">Settore C / Sud (66–100)</text>
+        {/* Etichette settori con sfondo scuro per evitare sovrapposizioni con linee bianche */}
+        <g fontSize="2.2" fontWeight="600" textAnchor="middle">
+          <rect x="5" y="4.5" width="26" height="4.2" rx="1" fill="rgba(15, 23, 42, 0.78)" />
+          <text x="18" y="7.3" fill="rgba(255,255,255,0.92)">
+            Settore A / Nord (0–33)
+          </text>
+
+          <rect x="38.5" y="56.2" width="23" height="4.2" rx="1" fill="rgba(15, 23, 42, 0.78)" />
+          <text x="50" y="59" fill="rgba(255,255,255,0.92)">
+            Settore B (33–66)
+          </text>
+
+          <rect x="69" y="4.5" width="26" height="4.2" rx="1" fill="rgba(15, 23, 42, 0.78)" />
+          <text x="82" y="7.3" fill="rgba(255,255,255,0.92)">
+            Settore C / Sud (66–100)
+          </text>
         </g>
 
         {/* Pin dei ticket esistenti */}

@@ -3,7 +3,7 @@ import { centersApi } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
 export default function AdminPage() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [centers, setCenters] = useState([]);
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
@@ -20,6 +20,14 @@ export default function AdminPage() {
   useEffect(() => {
     loadCenters();
   }, [loadCenters]);
+
+  if (loading) {
+    return (
+      <div className="page-container">
+        <p style={{ color: "var(--muted)" }}>Verifica sessione in corso...</p>
+      </div>
+    );
+  }
 
   if (!user || user.role !== "PLATFORM_ADMIN") {
     return (

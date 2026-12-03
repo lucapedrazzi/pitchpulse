@@ -16,9 +16,11 @@ from app.models import (
 )
 from app.models.enums import (
     BookingStatus,
+    NeededPosition,
     NotificationType,
     PartnershipStatus,
     PitchStatus,
+    PlayerPosition,
     SplitGroup,
     SurfaceType,
     TicketCategory,
@@ -65,12 +67,18 @@ def run_seed() -> None:
             password_hash=demo_pw,
             full_name="Luca Pedrazzi",
             role=UserRole.PLAYER,
+            preferred_position=PlayerPosition.CENTROCAMPISTA,
+            city="Modena",
+            notify_open_matches=True,
         )
         player_2 = User(
             email="matteo@studenti.unimore.it",
             password_hash=demo_pw,
             full_name="Matteo Rossi",
             role=UserRole.PLAYER,
+            preferred_position=PlayerPosition.PORTIERE,
+            city="Modena",
+            notify_open_matches=True,
         )
         db.add_all([admin, manager_cus, manager_poli, player_1, player_2])
         db.flush()
@@ -354,6 +362,7 @@ def run_seed() -> None:
             status=BookingStatus.CONFIRMED,
             open_lobby=True,
             missing_players=2,
+            needed_position=NeededPosition.PORTIERE,
             needed_roles="1 Portiere, 1 Difensore",
             price_per_player=5.0,
             notes="Partita tra studenti Ingegneria Unimore, livello amatoriale!",
