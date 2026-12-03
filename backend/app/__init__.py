@@ -1,1 +1,0 @@
-# PitchPulse backend package

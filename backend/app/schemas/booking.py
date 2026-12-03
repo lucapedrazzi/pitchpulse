@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.models.enums import BookingStatus, SplitGroup
+from app.services.conflict_engine import ensure_utc
+
+
+class BookingCreate(BaseModel):
+    pitch_config_id: int
+    start_time: datetime
+    end_time: datetime
+    open_lobby: bool = False
+    missing_players: int = Field(default=0, ge=0, le=21)
+    needed_roles: str | None = Field(default=None, max_length=200)
+    price_per_player: float | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_times_and_lobby(self):
+        start_utc = ensure_utc(self.start_time)
+        end_utc = ensure_utc(self.end_time)
+        if end_utc <= start_utc:
+            raise ValueError("end_time deve essere successivo a start_time")
+        duration = end_utc - start_utc
+        if duration < timedelta(minutes=30) or duration > timedelta(hours=4):
+            raise ValueError("La durata della prenotazione deve essere compresa tra 30 minuti e 4 ore")
+        if self.open_lobby and self.missing_players < 1:
+            raise ValueError("Se apri la bacheca 'Manca il Decimo', indica almeno 1 giocatore mancante")
+        self.start_time = start_utc
+        self.end_time = end_utc
+        return self
+
+
+class BookingUpdate(BaseModel):
+    open_lobby: bool | None = None
+    missing_players: int | None = Field(default=None, ge=0, le=21)
+    needed_roles: str | None = Field(default=None, max_length=200)
+    price_per_player: float | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class SplitDecision(BaseModel):
+    approve: bool
+    manager_note: str | None = Field(default=None, max_length=300)
+
+
+class LobbyJoinRequest(BaseModel):
+    chosen_role: str = Field(default="Movimento", min_length=2, max_length=80)
+
+
+class LobbyParticipantOut(BaseModel):
+    id: int
+    user_id: int
+    user_name: str
+    chosen_role: str
+    joined_at: datetime
+
+
+class BookingOut(BaseModel):
+    id: int
+    pitch_config_id: int
+    pitch_config_label: str
+    pitch_format: int
+    split_group: SplitGroup
+    physical_pitch_id: int
+    physical_pitch_name: str
+    center_id: int
+    center_name: str
+    organizer_id: int
+    organizer_name: str
+    start_time: datetime
+    end_time: datetime
+    status: BookingStatus
+    open_lobby: bool
+    missing_players: int
+    needed_roles: str | None
+    price_per_player: float | None
+    notes: str | None
+    created_at: datetime
+    participants: list[LobbyParticipantOut] = []
+
+
+class SlotAvailabilityOut(BaseModel):
+    start_time: datetime
+    end_time: datetime
+    status: str  # AVAILABLE | PENDING_APPROVAL | UNAVAILABLE
+    reason: str | None = None
+
+
+class PitchConfigAvailabilityOut(BaseModel):
+    pitch_config_id: int
+    label: str
+    format: int
+    split_group: SplitGroup
+    physical_pitch_id: int
+    physical_pitch_name: str
+    is_covered: bool
+    requires_approval: bool
+    price_per_hour: float
+    slots: list[SlotAvailabilityOut]

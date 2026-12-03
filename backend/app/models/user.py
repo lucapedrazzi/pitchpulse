@@ -1,0 +1,35 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, Enum as SqlEnum, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+from app.models.enums import UserRole
+
+
+class User(Base):
+    """Utente della piattaforma (Giocatore, Gestore Centro o Admin)."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    role: Mapped[UserRole] = mapped_column(
+        SqlEnum(UserRole, name="user_role"),
+        default=UserRole.PLAYER,
+        nullable=False,
+    )
+    telegram_chat_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    managed_centers = relationship("Center", back_populates="manager")
+    organized_bookings = relationship("Booking", back_populates="organizer")
+    lobby_participations = relationship("LobbyParticipant", back_populates="user")
+    reported_tickets = relationship("MaintenanceTicket", back_populates="reporter")
+    notifications = relationship("Notification", back_populates="user")
