@@ -18,7 +18,7 @@ Questo file definisce le convenzioni e i vincoli del progetto **PitchPulse** (te
 - **Manutenzione**: ticket guasti con coordinate `(coord_x, coord_y)` su mappa `<svg>` del campo e propagazione dell'inagibilità (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
 
 ## 3. Stack & Ambiente Locale (Windows)
-- **Backend**: `backend/` — Python 3.12+, FastAPI (ASGI), SQLAlchemy 2.0, Pydantic v2, `bcrypt`, `pyjwt`, `httpx`.
-- **Frontend**: `frontend/` — React 18 + Vite (porta `5173`), Leaflet, Tailwind CSS.
-- **Database**: PostgreSQL 16 + Adminer gestiti via `docker-compose.yml` (`localhost:5432` e `http://localhost:8080`).
+- **Backend**: `backend/` — Python 3.12+, FastAPI (ASGI), SQLAlchemy 2.0, Pydantic v2, `bcrypt`, `pyjwt`, `httpx`, `pytest` (`backend/tests/`).
+- **Frontend**: `frontend/` — React 18 + Vite (porta `5173`), Leaflet, Lucide Icons, CSS Custom Design System (`src/index.css`).
+- **Database & CI**: PostgreSQL 16 + Adminer gestiti via `docker-compose.yml` (`localhost:5432` e `http://localhost:8080`); workflow CI in `.github/workflows/ci.yml`.
 - **Shell**: su Windows PowerShell 5.1 usare `;` invece di `&&` per concatenare comandi.

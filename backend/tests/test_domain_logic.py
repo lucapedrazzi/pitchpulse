@@ -1,0 +1,173 @@
+"""Test unitari puri (senza DB) sulla logica di dominio, Observer Pattern e schemi Pydantic."""
+
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+from pydantic import ValidationError
+
+from app.models.enums import BookingStatus, NeededPosition, SplitGroup
+from app.schemas.auth import UserRegister
+from app.schemas.booking import BookingCreate, BookingOut
+from app.schemas.center import PitchConfigCreate
+from app.services.conflict_engine import ensure_utc, is_night_slot, zones_overlap
+from app.services.match_observer import LobbyOpenedEvent, MatchEventPublisher, MatchObserver
+from app.services.weather_service import describe_wmo_code
+
+
+def test_zones_overlap_modular_pitches():
+    # Campo intero [0, 100] sovrapposto a Metà Nord [0, 50]
+    assert zones_overlap(0, 100, 0, 50) is True
+    # Metà Nord [0, 50] e Metà Sud [50, 100] adiacenti NON si sovrappongono
+    assert zones_overlap(0, 50, 50, 100) is False
+    # I 3 settori da calcetto [0, 33], [33, 66], [66, 100] sono disgiunti tra loro
+    assert zones_overlap(0, 33, 33, 66) is False
+    assert zones_overlap(33, 66, 66, 100) is False
+    # Settore centrale [33, 66] si sovrappone sia a Metà Nord [0, 50] sia a Metà Sud [50, 100]
+    assert zones_overlap(33, 66, 0, 50) is True
+    assert zones_overlap(33, 66, 50, 100) is True
+
+
+def test_is_night_slot_and_ensure_utc():
+    naive_day = datetime(2026, 12, 10, 15, 0)
+    normalized = ensure_utc(naive_day)
+    assert normalized.tzinfo == timezone.utc
+
+    # Fascia diurna 15:00-16:00 -> False
+    assert is_night_slot(datetime(2026, 12, 10, 15, 0), datetime(2026, 12, 10, 16, 0)) is False
+    # Esattamente fino alle 18:00 -> False
+    assert is_night_slot(datetime(2026, 12, 10, 17, 0), datetime(2026, 12, 10, 18, 0)) is False
+    # Sfora oltre le 18:00 -> True
+    assert is_night_slot(datetime(2026, 12, 10, 17, 30), datetime(2026, 12, 10, 18, 30)) is True
+    # Fascia serale 20:00-21:00 -> True
+    assert is_night_slot(datetime(2026, 12, 10, 20, 0), datetime(2026, 12, 10, 21, 0)) is True
+
+
+def test_describe_wmo_code():
+    assert describe_wmo_code(0) == "Sereno"
+    assert describe_wmo_code(2) == "Parzialmente nuvoloso"
+    assert describe_wmo_code(63) == "Pioggia"
+    assert describe_wmo_code(95) == "Temporale"
+    assert describe_wmo_code(999) == "Variabile"
+
+
+def test_match_event_publisher_observer_pattern():
+    received_a: list[int] = []
+    received_b: list[int] = []
+
+    class ObserverA(MatchObserver):
+        async def update(self, event: LobbyOpenedEvent, db) -> None:
+            received_a.append(event.booking_id)
+
+    class ObserverB(MatchObserver):
+        async def update(self, event: LobbyOpenedEvent, db) -> None:
+            received_b.append(event.booking_id)
+
+    publisher = MatchEventPublisher()
+    obs_a = ObserverA()
+    obs_b = ObserverB()
+    publisher.attach(obs_a)
+    publisher.attach(obs_b)
+
+    event = LobbyOpenedEvent(
+        booking_id=42,
+        organizer_id=1,
+        center_name="CUS Modena (Demo)",
+        center_city="Modena",
+        pitch_label="Campo Calcetto B",
+        pitch_format=5,
+        start_time=datetime(2026, 12, 10, 20, 0, tzinfo=timezone.utc),
+        missing_players=1,
+        needed_position=NeededPosition.PORTIERE,
+    )
+    asyncio.run(publisher.notify(event, db=None))
+    assert received_a == [42]
+    assert received_b == [42]
+
+    # Dopo detach(obs_b), solo obs_a deve ricevere l'evento successivo
+    publisher.detach(obs_b)
+    event_2 = LobbyOpenedEvent(
+        booking_id=99,
+        organizer_id=1,
+        center_name="CUS Modena (Demo)",
+        center_city="Modena",
+        pitch_label="Campo Calcetto B",
+        pitch_format=5,
+        start_time=datetime(2026, 12, 10, 21, 0, tzinfo=timezone.utc),
+        missing_players=1,
+        needed_position=NeededPosition.PORTIERE,
+    )
+    asyncio.run(publisher.notify(event_2, db=None))
+    assert received_a == [42, 99]
+    assert received_b == [42]
+
+
+def test_schema_validations_and_utc_serialization():
+    # Formato campo non ammesso (6)
+    with pytest.raises(ValidationError):
+        PitchConfigCreate(
+            label="Campo strano",
+            format=6,
+            split_group=SplitGroup.SINGLE_5,
+            zone_start=0,
+            zone_end=100,
+            price_per_hour=50.0,
+        )
+
+    # Intervallo spaziale non valido (zone_start >= zone_end)
+    with pytest.raises(ValidationError):
+        PitchConfigCreate(
+            label="Campo invertito",
+            format=7,
+            split_group=SplitGroup.SPLIT_2X7,
+            zone_start=60,
+            zone_end=50,
+            price_per_hour=70.0,
+        )
+
+    # Stringa di soli spazi rifiutata dopo str_strip_whitespace
+    with pytest.raises(ValidationError):
+        UserRegister(
+            email="test@unimore.it",
+            password="password123",
+            full_name="   ",
+        )
+
+    # Lobby aperta con 0 giocatori mancanti rifiutata
+    with pytest.raises(ValidationError):
+        BookingCreate(
+            pitch_config_id=1,
+            start_time=datetime(2026, 12, 10, 20, 0, tzinfo=timezone.utc),
+            end_time=datetime(2026, 12, 10, 21, 0, tzinfo=timezone.utc),
+            open_lobby=True,
+            missing_players=0,
+        )
+
+    # BookingOut serializza sempre un offset UTC esplicito (+00:00 / Z) anche da datetime naive
+    out = BookingOut(
+        id=1,
+        pitch_config_id=1,
+        pitch_config_label="Campo Calcetto B",
+        pitch_format=5,
+        split_group=SplitGroup.SINGLE_5,
+        physical_pitch_id=1,
+        physical_pitch_name="Campo B",
+        center_id=1,
+        center_name="CUS Modena (Demo)",
+        organizer_id=1,
+        organizer_name="Luca Pedrazzi",
+        start_time=datetime(2026, 12, 10, 20, 0),
+        end_time=datetime(2026, 12, 10, 21, 0),
+        status=BookingStatus.CONFIRMED,
+        open_lobby=True,
+        missing_players=1,
+        needed_position=NeededPosition.PORTIERE,
+        needed_roles="1 Portiere",
+        price_per_player=5.0,
+        notes=None,
+        created_at=datetime(2026, 12, 3, 12, 0),
+        participants=[],
+    )
+    dumped = out.model_dump(mode="json")
+    assert dumped["start_time"].endswith("+00:00") or dumped["start_time"].endswith("Z")
+    assert dumped["end_time"].endswith("+00:00") or dumped["end_time"].endswith("Z")

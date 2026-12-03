@@ -1,6 +1,8 @@
 # PitchPulse
 
-> Piattaforma web real-time per la prenotazione di campi da calcio modulari (`5`, `7`, `9`, `11`), bacheca *"Manca il Decimo"* e gestione della manutenzione impianti.  
+![CI](https://github.com/lucapedrazzi/pitchpulse/actions/workflows/ci.yml/badge.svg)
+
+> Piattaforma web real-time per la prenotazione di campi da calcio modulari (`5`, `7`, `9`, `11`), bacheca *"Manca il Decimo"* con notifiche per ruolo (Pattern Observer) e gestione della manutenzione impianti su Modena.  
 > *Progetto individuale per il modulo di **Tecnologie Web** (AA 2026–2027).*
 
 ---
@@ -9,43 +11,105 @@
 
 Nei centri sportivi cittadini convivono due criticità gestionali spesso scollegate:
 
-1. **Prenotazioni di campi modulari su richiesta**: un campo regolamentare a 11 può essere fisicamente diviso in più configurazioni (es. `2 campi a 7`, `2 campi a 9`, `3 campi a 5`), ma solo previa verifica di disponibilità dell'impianto (porte mobili, reti divisorie, personale). La gestione manuale genera sovrapposizioni (*overbooking*) e rende difficile trovare gli ultimi giocatori mancanti.
+1. **Prenotazioni di campi modulari su richiesta**: un campo regolamentare a 11 può essere fisicamente diviso in più configurazioni (es. `2 campi a 7`, `2 campi a 9`, `3 campi a 5`), ma solo previa verifica di disponibilità dell'impianto (porte mobili, reti divisorie, personale). La gestione manuale genera sovrapposizioni (*overbooking*) e rende difficile trovare gli ultimi giocatori mancanti (soprattutto ruoli chiave come il portiere).
 2. **Manutenzione disaccoppiata dal calendario**: i guasti (torri faro fulminate, danni al sintetico, reti rotte) vengono segnalati informalmente senza impatto automatico sugli slot prenotabili.
 
-**PitchPulse** mette in rete i centri sportivi convenzionati su una mappa cittadina, gestisce le richieste di divisione campo tramite un modello a intervalli spaziali `[0..100]`, integra una bacheca *"Manca il Decimo"* con notifiche in tempo reale e collega i ticket di guasto (con pin su mappa `<svg>` e foto) all'agibilità effettiva degli slot.
+**PitchPulse** mette in rete i centri sportivi convenzionati di **Modena** su una mappa cittadina, gestisce le richieste di divisione campo tramite un modello a intervalli spaziali `[0..100]`, integra una bacheca *"Manca il Decimo"* guidata dal **Design Pattern Observer** e collega i ticket di guasto (con pin su mappa `<svg>` e foto) all'agibilità effettiva degli slot.
 
 ---
 
-## b) Architettura e stack tecnologico
+## b) Architettura, Design Pattern e Stack Tecnologico
 
-* **Frontend**: **React + Vite + Tailwind CSS + Leaflet** (SPA reattiva con mappa cittadina dei centri partner, calendario live e mappa `<svg>` interattiva per i guasti).
-* **Backend**: **Python + FastAPI (ASGI) + SQLAlchemy**  
-  * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti (aggiornamenti calendario e centro notifiche), chiamate HTTP asincrone (`httpx`) verso API esterne e validazione automatica dei payload con **Pydantic**.
+```mermaid
+flowchart TB
+    subgraph Client["Frontend Browser (SPA)"]
+        UI["React 18 + Vite + CSS Design System"]
+        Map["Leaflet + OpenStreetMap (Modena)"]
+        SVG["Mappa Campo SVG Interattiva"]
+    end
+
+    subgraph Backend["Backend Python (FastAPI ASGI)"]
+        API["REST API + JWT RBAC (3 Ruoli)"]
+        WS["WebSocket Hub"]
+        Engine["Motore Conflitti [0..100] & Guasti"]
+        Obs["MatchEventPublisher (Observer Pattern)"]
+    end
+
+    subgraph Storage["Persistenza Dati (Docker)"]
+        DB[("PostgreSQL 16 + Adminer")]
+        Media["Upload Foto Guasti (/uploads)"]
+    end
+
+    subgraph External["API Esterne"]
+        Meteo["Open-Meteo API (Cache TTL 30m)"]
+        TG["Telegram Bot API"]
+    end
+
+    UI <-->|"Fetch JSON / Multipart"| API
+    UI <-->|"Eventi Live & Notifiche"| WS
+    UI -->|"Mappa Centri"| Map
+    UI -->|"Pin Guasti"| SVG
+    API --> Engine
+    API --> Obs
+    Engine <-->|"Transazioni ACID + FOR UPDATE"| DB
+    Obs -->|"RoleMatchNotificationObserver"| WS
+    Obs -->|"Alert Push"| TG
+    API -->|"Media"| Media
+    Engine -->|"Async httpx"| Meteo
+```
+
+### Scelte Ingegneristiche & Trade-off
+
+* **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su 6 viste principali con design system leggero basato su variabili CSS (zero dipendenze di build pesanti) e wrapper diretto su Leaflet.
+* **Backend**: **Python + FastAPI (ASGI) + SQLAlchemy 2.0 + Pydantic v2**  
+  * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC).
 * **Database**: **PostgreSQL 16** (via Docker)  
-  * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* tramite **transazioni ACID** e lock a livello di riga (`SELECT ... FOR UPDATE`).
+  * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* e *phantom read* tramite **transazioni ACID** e lock a livello di riga (`SELECT ... FOR UPDATE`).
+* **Design Pattern Observer** (`backend/app/services/match_observer.py`):
+  * `MatchEventPublisher` (*Subject*) disaccoppia i router delle prenotazioni dai canali di notifica emettendo un `LobbyOpenedEvent`.
+  * `RoleMatchNotificationObserver` interroga i giocatori della stessa città con `notify_open_matches = True` e ruolo preferito compatibile (`PORTIERE`, `DIFENSORE`, `CENTROCAMPISTA`, `ATTACCANTE`, `JOLLY`), inviando notifiche live su DB, WebSocket e Telegram.
+  * `LobbyBroadcastObserver` aggiorna la bacheca cittadina in tempo reale.
+* **RBAC a 3 ruoli**: `PLAYER`, `CENTER_MANAGER`, `PLATFORM_ADMIN` (approvazione affiliazione centri sulla mappa pubblica).
 * **Moduli integrati in autonomia ("Sporcarsi le mani")**:
-  1. **WebSocket Hub** per sincronizzazione live degli slot e notifiche istantanee.
-  2. **Open-Meteo API + Leaflet** per mappa centri e avvisi pioggia sugli slot scoperti.
-  3. **Upload Media + Telegram Bot API** per invio foto dei guasti e notifiche push a gestori/capitani.
+  1. **WebSocket Hub** per sincronizzazione live degli slot e campanella notifiche in-app.
+  2. **Open-Meteo API + Leaflet** per mappa centri su Modena e suggerimento automatico di campi coperti in caso di pioggia.
+  3. **Upload Media + Campo `<svg>` + Telegram Bot API** per segnalazioni geolocalizzate sul terreno e propagazione automatica (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
+
+### Schema Relazionale (ER)
+
+```mermaid
+erDiagram
+    USERS ||--o{ CENTERS : "gestisce"
+    CENTERS ||--o{ PHYSICAL_PITCHES : "ospita"
+    PHYSICAL_PITCHES ||--|{ PITCH_CONFIGS : "espone"
+    USERS ||--o{ BOOKINGS : "prenota"
+    PITCH_CONFIGS ||--o{ BOOKINGS : "riguarda"
+    BOOKINGS ||--o{ LOBBY_PARTICIPANTS : "raccoglie"
+    USERS ||--o{ LOBBY_PARTICIPANTS : "aderisce"
+    PHYSICAL_PITCHES ||--o{ MAINTENANCE_TICKETS : "riceve"
+    USERS ||--o{ MAINTENANCE_TICKETS : "segnala"
+    USERS ||--o{ NOTIFICATIONS : "riceve"
+```
 
 ---
 
-## c) Istruzioni di installazione e avvio (sviluppo locale)
+## c) Istruzioni di installazione, avvio e test
 
 ### Prerequisiti
 * **Docker Desktop** (per PostgreSQL e Adminer)
-* **Python 3.11+**
+* **Python 3.12+**
 * **Node.js 20+**
 
-### 1. Avviare il database PostgreSQL con Docker
+### 1. Avviare PostgreSQL e Adminer con Docker
 Dalla radice del repository:
 ```bash
 docker compose up -d
 ```
-* PostgreSQL sarà attivo su `localhost:5432` (`db: pitchpulse`, `user: pitchpulse_user`).
-* **Adminer** (UI web per ispezionare il database) sarà disponibile su `http://localhost:8080`.
+*(In caso di reset completo dello schema demo: `docker compose down -v; docker compose up -d`).*
+* PostgreSQL attivo su `localhost:5432` (`db: pitchpulse`, `user: pitchpulse_user`).
+* **Adminer** (UI web per ispezionare il DB) disponibile su `http://localhost:8080`.
 
-### 2. Avviare il Backend (FastAPI)
+### 2. Popolare i dati demo su Modena e avviare il Backend (FastAPI)
 ```bash
 cd backend
 python -m venv .venv
@@ -55,6 +119,7 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r requirements.txt
+python -m app.seed
 uvicorn app.main:app --reload --port 8000
 ```
 * Documentazione interattiva API (Swagger): `http://localhost:8000/docs`
@@ -67,12 +132,27 @@ npm run dev
 ```
 * Applicazione web disponibile su `http://localhost:5173`.
 
+### 4. Account Demo Precaricati (password: `pitchpulse123`)
+
+| Ruolo | Email | Note Demo |
+| :--- | :--- | :--- |
+| **Giocatore 1** | `luca@studenti.unimore.it` | Ruolo `CENTROCAMPISTA`, città `Modena` |
+| **Giocatore 2** | `matteo@studenti.unimore.it` | Ruolo `PORTIERE`, riceve alert Observer per partite a Modena |
+| **Gestore Centro** | `gestore.cus@pitchpulse.it` | Gestisce **CUS Modena (Demo)** (richieste divisione & guasti) |
+| **Admin Rete** | `admin@pitchpulse.it` | Approva/sospende centri (es. **Polisportiva Sacca** in `PENDING`) |
+
+### 5. Eseguire i Test Automatici Backend (`pytest`)
+```bash
+cd backend
+pytest
+```
+
 ---
 
 ## d) Dichiarazione uso di AI
 
 Si dichiara che per la realizzazione del presente progetto software ci si è avvalsi dell'ausilio dei seguenti strumenti di Intelligenza Artificiale Generativa:
 
-* **Antigravity (Google DeepMind)**: utilizzato come supporto per brainstorming architetturale, analisi dei trade-off tecnologici, generazione dello scheletro iniziale del progetto e supporto allo sviluppo/documentazione.
+* **Antigravity (Google DeepMind)**: utilizzato come supporto per brainstorming architetturale, analisi dei trade-off tecnologici, generazione dello scheletro iniziale del progetto e supporto allo sviluppo, al testing e alla documentazione.
 
-L'architettura del software, la logica di business (modellazione dei campi modulari a intervalli `[0..100]`, flusso di approvazione divisioni, integrazione tra manutenzione e disponibilità slot) e le scelte progettuali rimangono frutto dell'elaborazione dell'autore. L'autore dichiara di aver effettuato personalmente la verifica funzionale e di sicurezza del codice presentato, assumendosi la piena e personale responsabilità del progetto.
+L'architettura del software, la logica di business (modellazione dei campi modulari a intervalli `[0..100]`, flusso di approvazione divisioni, integrazione tra manutenzione e disponibilità slot, applicazione del Design Pattern Observer per gli annunci per ruolo) e le scelte progettuali rimangono frutto dell'elaborazione dell'autore. L'autore dichiara di aver effettuato personalmente la verifica funzionale e di sicurezza del codice presentato, assumendosi la piena e personale responsabilità del progetto.
