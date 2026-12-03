@@ -8,10 +8,10 @@ from app.models.enums import (
     BookingStatus,
     PartnershipStatus,
     PitchStatus,
-    TicketSeverity,
     TicketStatus,
 )
 from app.models.maintenance import MaintenanceTicket
+from app.services.ticket_strategies import get_ticket_impact_strategy
 
 NIGHT_START_HOUR = 18
 OPENING_HOUR = 9
@@ -85,14 +85,11 @@ def check_pitch_config_availability(
         .all()
     )
     for ticket in active_tickets:
-        if ticket.severity == TicketSeverity.TOTAL_BLOCK:
-            return False, f"Campo inagibile: {ticket.title}"
-        if ticket.severity == TicketSeverity.NIGHT_BLOCK and night:
-            return False, f"Illuminazione guasta nelle ore serali: {ticket.title}"
-        if ticket.severity == TicketSeverity.SECTOR_BLOCK and (
-            config.zone_start <= ticket.coord_x <= config.zone_end
-        ):
-            return False, f"Settore interessato da guasto: {ticket.title}"
+        blocked, block_reason = get_ticket_impact_strategy(ticket.severity).affects_slot(
+            ticket, config, is_night=night
+        )
+        if blocked:
+            return False, block_reason
 
     # Verifica di prenotazioni confermate sovrapposte sullo stesso terreno fisico
     overlapping_query = (

@@ -40,6 +40,11 @@ class PitchConfigUpdate(BaseModel):
     is_active: bool | None = None
 
 
+class PitchPresetApply(BaseModel):
+    split_group: SplitGroup
+    price_per_hour: float = Field(..., gt=0)
+
+
 class PitchConfigOut(BaseModel):
     id: int
     physical_pitch_id: int

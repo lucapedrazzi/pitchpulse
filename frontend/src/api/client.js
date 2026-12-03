@@ -135,6 +135,11 @@ export const centersApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  applyPreset: (pitchId, payload) =>
+    apiFetch(`/api/centers/pitches/${pitchId}/apply-preset`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   updateConfig: (configId, payload) =>
     apiFetch(`/api/centers/configs/${configId}`, {
       method: "PUT",

@@ -1,3 +1,7 @@
+"""Channel Strategy Pattern per recapitare le notifiche su più canali disaccoppiati."""
+
+from abc import ABC, abstractmethod
+
 import httpx
 from sqlalchemy.orm import Session
 
@@ -8,13 +12,79 @@ from app.models.user import User
 from app.services.ws_manager import ws_manager
 
 
+class NotificationChannel(ABC):
+    """Interfaccia Strategy per un singolo canale di recapito notifiche."""
+
+    @abstractmethod
+    async def send(self, notification: Notification, recipient: User | None) -> None:
+        """Recapita la notifica al destinatario tramite il canale specifico."""
+
+
+class WebSocketChannel(NotificationChannel):
+    """Canale real-time verso la campanella e i toast del browser connesso."""
+
+    async def send(self, notification: Notification, recipient: User | None) -> None:
+        await ws_manager.send_to_user(
+            notification.user_id,
+            "NOTIFICATION",
+            {
+                "id": notification.id,
+                "type": notification.type.value,
+                "message": notification.message,
+                "is_read": notification.is_read,
+                "created_at": notification.created_at.isoformat(),
+            },
+        )
+
+
+class TelegramChannel(NotificationChannel):
+    """Canale secondario asincrono tramite Telegram Bot API (se configurato)."""
+
+    async def send(self, notification: Notification, recipient: User | None) -> None:
+        if not settings.telegram_bot_token or recipient is None or not recipient.telegram_chat_id:
+            return
+        url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                await client.post(
+                    url,
+                    json={
+                        "chat_id": recipient.telegram_chat_id,
+                        "text": f"[PitchPulse] {notification.message}",
+                    },
+                )
+        except Exception:
+            # Un timeout o errore di rete verso Telegram non deve mai bloccare il flusso principale
+            pass
+
+
+class NotificationDispatcher:
+    """Coordina l'invio su tutti i canali registrati (WebSocket, Telegram, ecc.)."""
+
+    def __init__(self) -> None:
+        self._channels: list[NotificationChannel] = []
+
+    def register(self, channel: NotificationChannel) -> None:
+        if channel not in self._channels:
+            self._channels.append(channel)
+
+    async def dispatch(self, notification: Notification, recipient: User | None) -> None:
+        for channel in self._channels:
+            await channel.send(notification, recipient)
+
+
+notification_dispatcher = NotificationDispatcher()
+notification_dispatcher.register(WebSocketChannel())
+notification_dispatcher.register(TelegramChannel())
+
+
 async def create_and_push_notification(
     db: Session,
     user_id: int,
     notif_type: NotificationType,
     message: str,
 ) -> Notification:
-    """Salva la notifica su PostgreSQL e la invia in tempo reale via WebSocket e Telegram."""
+    """Salva la notifica su PostgreSQL e delega il recapito a NotificationDispatcher."""
     notification = Notification(
         user_id=user_id,
         type=notif_type,
@@ -24,33 +94,6 @@ async def create_and_push_notification(
     db.commit()
     db.refresh(notification)
 
-    await ws_manager.send_to_user(
-        user_id,
-        "NOTIFICATION",
-        {
-            "id": notification.id,
-            "type": notification.type.value,
-            "message": notification.message,
-            "is_read": notification.is_read,
-            "created_at": notification.created_at.isoformat(),
-        },
-    )
-
-    # Canale secondario asincrono: se il Bot Telegram è configurato e l'utente ha il Chat ID, invia alert
-    if settings.telegram_bot_token:
-        user = db.get(User, user_id)
-        if user is not None and user.telegram_chat_id:
-            await _send_telegram_message(user.telegram_chat_id, message)
-
+    recipient = db.get(User, user_id)
+    await notification_dispatcher.dispatch(notification, recipient)
     return notification
-
-
-async def _send_telegram_message(chat_id: str, text: str) -> None:
-    """Invia un messaggio Telegram senza bloccare il flusso principale in caso di errori esterni."""
-    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            await client.post(url, json={"chat_id": chat_id, "text": f"[PitchPulse] {text}"})
-    except Exception:
-        # Un timeout o errore di rete verso Telegram non deve far fallire la prenotazione
-        pass

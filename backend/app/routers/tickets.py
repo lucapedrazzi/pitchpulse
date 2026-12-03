@@ -25,6 +25,7 @@ from app.schemas.ticket import TicketOut, TicketUpdate
 from app.security import get_current_user, get_optional_current_user
 from app.services.conflict_engine import is_night_slot
 from app.services.notifier import create_and_push_notification
+from app.services.ticket_strategies import get_ticket_impact_strategy
 from app.services.ws_manager import ws_manager
 
 router = APIRouter(prefix="/api/tickets", tags=["maintenance & tickets"])
@@ -152,15 +153,14 @@ async def _sync_pitch_status_and_impact(
             )
             .all()
         )
+        strategy = get_ticket_impact_strategy(trigger_ticket.severity)
         for booking in confirmed_bookings:
             cfg = booking.pitch_config
-            is_impacted = False
-            if trigger_ticket.severity == TicketSeverity.TOTAL_BLOCK:
-                is_impacted = True
-            elif trigger_ticket.severity == TicketSeverity.NIGHT_BLOCK:
-                is_impacted = is_night_slot(booking.start_time, booking.end_time)
-            elif trigger_ticket.severity == TicketSeverity.SECTOR_BLOCK:
-                is_impacted = cfg.zone_start <= trigger_ticket.coord_x <= cfg.zone_end
+            is_impacted, _ = strategy.affects_slot(
+                trigger_ticket,
+                cfg,
+                is_night=is_night_slot(booking.start_time, booking.end_time),
+            )
 
             if is_impacted:
                 booking.status = BookingStatus.MAINT_BLOCKED

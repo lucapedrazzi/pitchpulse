@@ -28,6 +28,8 @@ export default function ManagerDashboard() {
   const [pitchForms, setPitchForms] = useState({});
   // Form aggiunta configurazione modulare per terreno selezionato
   const [configForms, setConfigForms] = useState({});
+  // Form applicazione preset rapido (PitchLayoutFactory) per terreno selezionato
+  const [presetForms, setPresetForms] = useState({});
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
@@ -208,6 +210,27 @@ export default function ManagerDashboard() {
   const handleDeletePitch = async (pitchId) => {
     try {
       await centersApi.deletePitch(pitchId);
+      loadDashboard();
+    } catch (err) {
+      setFeedback({ type: "error", text: err.message });
+    }
+  };
+
+  const handleApplyPreset = async (e, pitchId) => {
+    e.preventDefault();
+    const p = presetForms[pitchId] || {
+      split_group: "SPLIT_2X7",
+      price_per_hour: 75,
+    };
+    try {
+      const created = await centersApi.applyPreset(pitchId, {
+        split_group: p.split_group,
+        price_per_hour: Number(p.price_per_hour),
+      });
+      setFeedback({
+        type: "success",
+        text: `Preset applicato tramite Factory: generate ${created.length} configurazioni!`,
+      });
       loadDashboard();
     } catch (err) {
       setFeedback({ type: "error", text: err.message });
@@ -569,6 +592,69 @@ export default function ManagerDashboard() {
                             </div>
                           ))}
                         </div>
+
+                        {/* Applica Preset Modulare (PitchLayoutFactory) */}
+                        <form
+                          onSubmit={(e) => handleApplyPreset(e, pitch.id)}
+                          style={{
+                            display: "flex",
+                            gap: "0.45rem",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            marginBottom: "0.65rem",
+                            padding: "0.5rem",
+                            borderRadius: "8px",
+                            background: "rgba(16, 185, 129, 0.08)",
+                            border: "1px dashed rgba(16, 185, 129, 0.35)",
+                          }}
+                        >
+                          <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--primary)" }}>
+                            Preset rapido (Factory):
+                          </span>
+                          <select
+                            className="form-control"
+                            style={{ width: "210px" }}
+                            value={(presetForms[pitch.id] || {}).split_group || "SPLIT_2X7"}
+                            onChange={(e) =>
+                              setPresetForms((prev) => ({
+                                ...prev,
+                                [pitch.id]: {
+                                  split_group: e.target.value,
+                                  price_per_hour: (prev[pitch.id] || {}).price_per_hour ?? 75,
+                                },
+                              }))
+                            }
+                          >
+                            <option value="FULL_11">Intero a 11 (0–100)</option>
+                            <option value="SPLIT_2X7">Divisione 2×7 su richiesta</option>
+                            <option value="SPLIT_2X9">Divisione 2×9 su richiesta</option>
+                            <option value="SPLIT_3X5">Divisione 3×5 su richiesta</option>
+                            <option value="SINGLE_7">Singolo a 7</option>
+                            <option value="SINGLE_5">Singolo a 5</option>
+                          </select>
+                          <input
+                            type="number"
+                            required
+                            step="0.5"
+                            min={1}
+                            title="Prezzo €/h per sotto-campo"
+                            className="form-control"
+                            style={{ width: "90px" }}
+                            value={(presetForms[pitch.id] || {}).price_per_hour ?? 75}
+                            onChange={(e) =>
+                              setPresetForms((prev) => ({
+                                ...prev,
+                                [pitch.id]: {
+                                  split_group: (prev[pitch.id] || {}).split_group || "SPLIT_2X7",
+                                  price_per_hour: e.target.value,
+                                },
+                              }))
+                            }
+                          />
+                          <button type="submit" className="btn btn-secondary btn-sm">
+                            Applica Preset
+                          </button>
+                        </form>
 
                         {/* Aggiungi configurazione */}
                         <form

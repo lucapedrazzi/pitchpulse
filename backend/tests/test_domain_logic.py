@@ -2,16 +2,20 @@
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
-from app.models.enums import BookingStatus, NeededPosition, SplitGroup
+from app.models.enums import BookingStatus, NeededPosition, SplitGroup, TicketSeverity
 from app.schemas.auth import UserRegister
 from app.schemas.booking import BookingCreate, BookingOut
 from app.schemas.center import PitchConfigCreate
 from app.services.conflict_engine import ensure_utc, is_night_slot, zones_overlap
 from app.services.match_observer import LobbyOpenedEvent, MatchEventPublisher, MatchObserver
+from app.services.notifier import NotificationChannel, NotificationDispatcher
+from app.services.pitch_factory import PitchLayoutFactory
+from app.services.ticket_strategies import get_ticket_impact_strategy
 from app.services.weather_service import describe_wmo_code
 
 
@@ -171,3 +175,65 @@ def test_schema_validations_and_utc_serialization():
     dumped = out.model_dump(mode="json")
     assert dumped["start_time"].endswith("+00:00") or dumped["start_time"].endswith("Z")
     assert dumped["end_time"].endswith("+00:00") or dumped["end_time"].endswith("Z")
+
+
+def test_ticket_impact_strategies():
+    cfg_nord = SimpleNamespace(zone_start=0, zone_end=50)
+    cfg_sud = SimpleNamespace(zone_start=50, zone_end=100)
+
+    low_ticket = SimpleNamespace(title="Rete scucita", coord_x=20.0)
+    assert get_ticket_impact_strategy(TicketSeverity.LOW).affects_slot(low_ticket, cfg_nord, True) == (False, None)
+
+    night_ticket = SimpleNamespace(title="Faro guasto", coord_x=10.0)
+    assert get_ticket_impact_strategy(TicketSeverity.NIGHT_BLOCK).affects_slot(night_ticket, cfg_nord, False) == (False, None)
+    blocked_night, msg_night = get_ticket_impact_strategy(TicketSeverity.NIGHT_BLOCK).affects_slot(night_ticket, cfg_nord, True)
+    assert blocked_night is True and "Faro guasto" in msg_night
+
+    sector_ticket = SimpleNamespace(title="Buca area Nord", coord_x=20.0)
+    blocked_nord, _ = get_ticket_impact_strategy(TicketSeverity.SECTOR_BLOCK).affects_slot(sector_ticket, cfg_nord, False)
+    blocked_sud, _ = get_ticket_impact_strategy(TicketSeverity.SECTOR_BLOCK).affects_slot(sector_ticket, cfg_sud, False)
+    assert blocked_nord is True
+    assert blocked_sud is False
+
+    total_ticket = SimpleNamespace(title="Allagamento", coord_x=50.0)
+    assert get_ticket_impact_strategy(TicketSeverity.TOTAL_BLOCK).affects_slot(total_ticket, cfg_sud, False)[0] is True
+
+
+def test_pitch_layout_factory():
+    full = PitchLayoutFactory.build_configs(1, "Campo Centrale", SplitGroup.FULL_11, 130.0)
+    assert len(full) == 1
+    assert full[0].format == 11
+    assert (full[0].zone_start, full[0].zone_end) == (0, 100)
+    assert full[0].requires_approval is False
+
+    split_2x7 = PitchLayoutFactory.build_configs(1, "Campo Centrale", SplitGroup.SPLIT_2X7, 75.0)
+    assert len(split_2x7) == 2
+    assert [(c.zone_start, c.zone_end) for c in split_2x7] == [(0, 50), (50, 100)]
+    assert all(c.requires_approval and c.format == 7 for c in split_2x7)
+
+    split_3x5 = PitchLayoutFactory.build_configs(1, "Campo Centrale", SplitGroup.SPLIT_3X5, 55.0)
+    assert len(split_3x5) == 3
+    assert [(c.zone_start, c.zone_end) for c in split_3x5] == [(0, 33), (33, 66), (66, 100)]
+    assert all(c.requires_approval and c.format == 5 for c in split_3x5)
+
+
+def test_notification_dispatcher_channels():
+    delivered: list[str] = []
+
+    class DummyChannelA(NotificationChannel):
+        async def send(self, notification, recipient) -> None:
+            delivered.append(f"A:{notification.message}")
+
+    class DummyChannelB(NotificationChannel):
+        async def send(self, notification, recipient) -> None:
+            delivered.append(f"B:{recipient.full_name}")
+
+    dispatcher = NotificationDispatcher()
+    dispatcher.register(DummyChannelA())
+    dispatcher.register(DummyChannelB())
+
+    notif = SimpleNamespace(message="Test alert")
+    user = SimpleNamespace(full_name="Matteo Rossi")
+    asyncio.run(dispatcher.dispatch(notif, user))
+
+    assert delivered == ["A:Test alert", "B:Matteo Rossi"]

@@ -65,10 +65,11 @@ flowchart TB
   * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC).
 * **Database**: **PostgreSQL 16** (via Docker)  
   * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* e *phantom read* tramite **transazioni ACID** e lock a livello di riga (`SELECT ... FOR UPDATE`).
-* **Design Pattern Observer** (`backend/app/services/match_observer.py`):
-  * `MatchEventPublisher` (*Subject*) disaccoppia i router delle prenotazioni dai canali di notifica emettendo un `LobbyOpenedEvent`.
-  * `RoleMatchNotificationObserver` interroga i giocatori della stessa città con `notify_open_matches = True` e ruolo preferito compatibile (`PORTIERE`, `DIFENSORE`, `CENTROCAMPISTA`, `ATTACCANTE`, `JOLLY`), inviando notifiche live su DB, WebSocket e Telegram.
-  * `LobbyBroadcastObserver` aggiorna la bacheca cittadina in tempo reale.
+* **Design Pattern Applicati (Architettura Pulita & Estendibile)**:
+  1. **Observer** (`backend/app/services/match_observer.py`): `MatchEventPublisher` (*Subject*) disaccoppia i router delle prenotazioni dai canali di notifica emettendo `LobbyOpenedEvent` verso `RoleMatchNotificationObserver` (notifica giocatori della stessa città con ruolo compatibile) e `LobbyBroadcastObserver`.
+  2. **Strategy** (`backend/app/services/ticket_strategies.py`): `TicketImpactStrategy` elimina la duplicazione nella valutazione dei guasti (`LowImpactStrategy`, `NightBlockStrategy`, `SectorBlockStrategy`, `TotalBlockStrategy`) tra motore di disponibilità e propagazione ticket.
+  3. **Factory** (`backend/app/services/pitch_factory.py`): `PitchLayoutFactory` genera automaticamente le `PitchConfig` coerenti sui sotto-intervalli `[0..100]` (`FULL_11`, `SPLIT_2X7`, `SPLIT_2X9`, `SPLIT_3X5`) tramite `POST /api/centers/pitches/{id}/apply-preset`.
+  4. **Channel Strategy** (`backend/app/services/notifier.py`): `NotificationDispatcher` orchestra l'invio disaccoppiato attraverso implementazioni di `NotificationChannel` (`WebSocketChannel` e `TelegramChannel`).
 * **RBAC a 3 ruoli**: `PLAYER`, `CENTER_MANAGER`, `PLATFORM_ADMIN` (approvazione affiliazione centri sulla mappa pubblica).
 * **Moduli integrati in autonomia ("Sporcarsi le mani")**:
   1. **WebSocket Hub** per sincronizzazione live degli slot e campanella notifiche in-app.

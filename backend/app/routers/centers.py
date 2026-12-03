@@ -16,8 +16,10 @@ from app.schemas.center import (
     PitchConfigCreate,
     PitchConfigOut,
     PitchConfigUpdate,
+    PitchPresetApply,
 )
 from app.security import get_optional_current_user, require_roles
+from app.services.pitch_factory import PitchLayoutFactory
 
 router = APIRouter(prefix="/api/centers", tags=["centers & pitches"])
 
@@ -320,6 +322,47 @@ def create_pitch_config(
     db.commit()
     db.refresh(config)
     return config
+
+
+@router.post(
+    "/pitches/{pitch_id}/apply-preset",
+    response_model=list[PitchConfigOut],
+    status_code=status.HTTP_201_CREATED,
+)
+def apply_pitch_layout_preset(
+    pitch_id: int,
+    payload: PitchPresetApply,
+    current_user: User = Depends(require_roles(UserRole.CENTER_MANAGER, UserRole.PLATFORM_ADMIN)),
+    db: Session = Depends(get_db),
+):
+    """Genera automaticamente tutte le configurazioni di un preset tramite PitchLayoutFactory."""
+    pitch = (
+        db.query(PhysicalPitch)
+        .options(selectinload(PhysicalPitch.center), selectinload(PhysicalPitch.configs))
+        .filter(PhysicalPitch.id == pitch_id)
+        .first()
+    )
+    if pitch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
+    _ensure_center_access(pitch.center, current_user)
+
+    if any(cfg.split_group == payload.split_group for cfg in pitch.configs):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Il preset {payload.split_group.value} è già configurato su questo terreno",
+        )
+
+    created_configs = PitchLayoutFactory.build_configs(
+        physical_pitch_id=pitch.id,
+        pitch_name=pitch.name,
+        split_group=payload.split_group,
+        price_per_hour=payload.price_per_hour,
+    )
+    db.add_all(created_configs)
+    db.commit()
+    for cfg in created_configs:
+        db.refresh(cfg)
+    return created_configs
 
 
 @router.put("/configs/{config_id}", response_model=PitchConfigOut)
