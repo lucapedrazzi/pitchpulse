@@ -1,0 +1,25 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: pitchpulse_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pitchpulse_user
+      POSTGRES_PASSWORD: pitchpulse_secret
+      POSTGRES_DB: pitchpulse
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  adminer:
+    image: adminer:latest
+    container_name: pitchpulse_adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+
+volumes:
+  pgdata:
