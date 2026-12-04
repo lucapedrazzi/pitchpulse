@@ -16,7 +16,7 @@ Questo file definisce le convenzioni e i vincoli del progetto **PitchPulse** (te
 - **Concorrenza**: le prenotazioni e le approvazioni devono controllare conflitti sugli intervalli sovrapposti usando transazioni SQL (`SELECT ... FOR UPDATE`).
 - **Bacheca *"Manca il Decimo"* & Profilo Giocatore**: gli utenti hanno `preferred_position` (`PORTIERE`, `DIFENSORE`, `CENTROCAMPISTA`, `ATTACCANTE`, `JOLLY`), `city` e `notify_open_matches`; le prenotazioni aperte specificano `needed_position`.
 - **Manutenzione**: ticket guasti con coordinate `(coord_x, coord_y)` su mappa `<svg>` del campo e propagazione dell'inagibilità (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
-- **Date UTC & Validazione Input**: tutte le date in risposta (`BookingOut`, `TicketOut`, `SlotAvailabilityOut`, `LobbyParticipantOut`) devono essere serializzate in UTC esplicito tramite `ensure_utc(...).isoformat()`; gli schemi di input usano `ConfigDict(str_strip_whitespace=True)` per rifiutare stringhe di soli spazi.
+- **Date UTC & Fuso Italiano**: tutte le date in risposta backend (`BookingOut`, `TicketOut`, `SlotAvailabilityOut`, `LobbyParticipantOut`) devono essere serializzate in UTC esplicito tramite `ensure_utc(...).isoformat()`; il frontend converte centralmente gli orari visibili all'utente nel fuso italiano (`Europe/Rome`) tramite `frontend/src/utils/datetime.js`. Gli schemi di input usano `ConfigDict(str_strip_whitespace=True)` per rifiutare stringhe di soli spazi.
 
 ## 3. Design Pattern da Rispettare nelle Modifiche Future
 - **Observer** (`backend/app/services/match_observer.py`): usare `match_event_publisher.notify(LobbyOpenedEvent(...), db)` invece di interrogare manualmente gli utenti nei router (`RoleMatchNotificationObserver`, `LobbyBroadcastObserver`).
@@ -26,6 +26,6 @@ Questo file definisce le convenzioni e i vincoli del progetto **PitchPulse** (te
 
 ## 4. Stack & Ambiente Locale (Windows)
 - **Backend**: `backend/` — Python 3.12+, FastAPI (ASGI), SQLAlchemy 2.0, Pydantic v2, `bcrypt`, `pyjwt`, `httpx`, `pytest` (`backend/tests/`).
-- **Frontend**: `frontend/` — React 18 + Vite (porta `5173`), Leaflet, Lucide Icons, CSS Custom Design System (`src/index.css`).
+- **Frontend**: `frontend/` — React 18 + Vite (porta `5173`), Leaflet, Lucide Icons, CSS Custom Design System bianco/azzurro elettrico (`src/index.css`), pagine dedicate (`ExplorePage`, `MapPage`, `CenterBookingPage`, `MyBookingsPage`, `LobbyPage`, `MaintenancePage`, `ManagerDashboard`, `AdminPage`, `AuthPage`) e widget meteo stile iOS/Android (`src/components/WeatherWidget.jsx`).
 - **Database & CI**: PostgreSQL 16 + Adminer gestiti via `docker-compose.yml` (`localhost:5432` e `http://localhost:8080`); workflow CI in `.github/workflows/ci.yml`.
 - **Shell**: su Windows PowerShell 5.1 usare `;` invece di `&&` per concatenare comandi.

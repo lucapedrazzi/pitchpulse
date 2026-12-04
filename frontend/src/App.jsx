@@ -3,10 +3,13 @@ import Navbar from "./components/Navbar.jsx";
 import { useLive } from "./context/LiveContext.jsx";
 import AdminPage from "./pages/AdminPage.jsx";
 import AuthPage from "./pages/AuthPage.jsx";
+import CenterBookingPage from "./pages/CenterBookingPage.jsx";
 import ExplorePage from "./pages/ExplorePage.jsx";
 import LobbyPage from "./pages/LobbyPage.jsx";
 import MaintenancePage from "./pages/MaintenancePage.jsx";
 import ManagerDashboard from "./pages/ManagerDashboard.jsx";
+import MapPage from "./pages/MapPage.jsx";
+import MyBookingsPage from "./pages/MyBookingsPage.jsx";
 
 export default function App() {
   const { toast, dismissToast } = useLive();
@@ -17,6 +20,9 @@ export default function App() {
 
       <Routes>
         <Route path="/" element={<ExplorePage />} />
+        <Route path="/map" element={<MapPage />} />
+        <Route path="/bookings" element={<MyBookingsPage />} />
+        <Route path="/centers/:centerId" element={<CenterBookingPage />} />
         <Route path="/lobby" element={<LobbyPage />} />
         <Route path="/maintenance" element={<MaintenancePage />} />
         <Route path="/manager" element={<ManagerDashboard />} />

@@ -18,6 +18,18 @@ Nei centri sportivi cittadini convivono due criticità gestionali spesso scolleg
 
 ---
 
+## Anteprima Interfaccia
+
+| Home & Centri Sportivi (Modena) | Prenotazione Campo & Meteo Orario |
+| :---: | :---: |
+| ![Home PitchPulse](docs/screenshots/home.png) | ![Prenotazione Centro e Meteo](docs/screenshots/center-booking.png) |
+
+| Gestione "Le mie prenotazioni" |
+| :---: |
+| ![Le mie prenotazioni](docs/screenshots/my-bookings.png) |
+
+---
+
 ## b) Architettura, Design Pattern e Stack Tecnologico
 
 ```mermaid
@@ -60,7 +72,7 @@ flowchart TB
 
 ### Scelte Ingegneristiche & Trade-off
 
-* **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su 6 viste principali con design system leggero basato su variabili CSS (zero dipendenze di build pesanti) e wrapper diretto su Leaflet.
+* **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su 9 viste principali (Home con hero panoramica, Mappa Modena, Prenotazione Centro, Le mie prenotazioni, Manca il Decimo, Guasti, Gestore, Admin, Login) con tema chiaro bianco/azzurro elettrico stile Playtomic, widget meteo orario giorno/notte (`WeatherWidget.jsx`) e conversione centralizzata degli orari in fuso italiano `Europe/Rome` (`src/utils/datetime.js`) sopra API UTC.
 * **Backend**: **Python + FastAPI (ASGI) + SQLAlchemy 2.0 + Pydantic v2**  
   * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC).
 * **Database**: **PostgreSQL 16** (via Docker)  

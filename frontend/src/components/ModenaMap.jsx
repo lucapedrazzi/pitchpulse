@@ -39,7 +39,13 @@ export default function ModenaMap({
     mapRef.current = map;
     layerGroupRef.current = group;
 
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    resizeObserver.observe(containerRef.current);
+
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;

@@ -3,6 +3,7 @@ import { bookingsApi, centersApi, ticketsApi } from "../api/client.js";
 import ModenaMap from "../components/ModenaMap.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
+import { formatDateTimeRome } from "../utils/datetime.js";
 
 export default function ManagerDashboard() {
   const { user, loading } = useAuth();
@@ -293,14 +294,7 @@ export default function ManagerDashboard() {
                     </h3>
                     <div style={{ fontSize: "0.86rem", color: "var(--muted)" }}>
                       Richiesta da <strong>{req.organizer_name}</strong> ·{" "}
-                      {new Date(req.start_time).toLocaleString("it-IT", {
-                        day: "2-digit",
-                        month: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        timeZone: "UTC",
-                      })}{" "}
-                      UTC
+                      {formatDateTimeRome(req.start_time)}
                     </div>
                   </div>
                   <span className="badge badge-amber">In attesa di conferma</span>
@@ -604,8 +598,8 @@ export default function ManagerDashboard() {
                             marginBottom: "0.65rem",
                             padding: "0.5rem",
                             borderRadius: "8px",
-                            background: "rgba(16, 185, 129, 0.08)",
-                            border: "1px dashed rgba(16, 185, 129, 0.35)",
+                            background: "rgba(0, 119, 255, 0.06)",
+                            border: "1px dashed rgba(0, 119, 255, 0.35)",
                           }}
                         >
                           <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--primary)" }}>

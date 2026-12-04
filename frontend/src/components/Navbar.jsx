@@ -3,15 +3,18 @@ import { NavLink, useNavigate } from "react-router-dom";
 import {
   Bell,
   Building2,
+  CalendarCheck,
+  ClipboardList,
   LogIn,
   LogOut,
-  MapPin,
+  Map as MapIcon,
   ShieldCheck,
   Users,
   Wrench,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
+import { formatDateTimeRome } from "../utils/datetime.js";
 
 const ROLE_LABELS = {
   PLAYER: "Giocatore",
@@ -49,8 +52,22 @@ export default function Navbar() {
 
       <nav className="nav-links">
         <NavLink to="/" end className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
-          <MapPin size={16} />
-          Mappa &amp; Prenota
+          <CalendarCheck size={16} />
+          Prenota
+        </NavLink>
+        <NavLink
+          to="/map"
+          className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+        >
+          <MapIcon size={16} />
+          Mappa
+        </NavLink>
+        <NavLink
+          to="/bookings"
+          className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+        >
+          <ClipboardList size={16} />
+          Le mie prenotazioni
         </NavLink>
         <NavLink
           to="/lobby"
@@ -64,7 +81,7 @@ export default function Navbar() {
           className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
         >
           <Wrench size={16} />
-          Guasti &amp; SVG
+          Guasti
         </NavLink>
         {isManager && (
           <NavLink
@@ -72,7 +89,7 @@ export default function Navbar() {
             className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
           >
             <Building2 size={16} />
-            Area Gestore
+            Gestore
           </NavLink>
         )}
         {isAdmin && (
@@ -81,7 +98,7 @@ export default function Navbar() {
             className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
           >
             <ShieldCheck size={16} />
-            Admin Rete
+            Admin
           </NavLink>
         )}
       </nav>
@@ -126,7 +143,7 @@ export default function Navbar() {
                     >
                       <div>{n.message}</div>
                       <div style={{ fontSize: "0.72rem", color: "var(--muted)", marginTop: "4px" }}>
-                        {new Date(n.created_at).toLocaleString("it-IT")}
+                        {formatDateTimeRome(n.created_at, true)}
                       </div>
                     </div>
                   ))
@@ -145,7 +162,7 @@ export default function Navbar() {
         ) : (
           <NavLink to="/auth" className="btn btn-primary btn-sm">
             <LogIn size={15} />
-            Accedi / Registrati
+            Accedi
           </NavLink>
         )}
       </div>

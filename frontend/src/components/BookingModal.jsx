@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import { bookingsApi } from "../api/client.js";
+import { formatDateTimeRome } from "../utils/datetime.js";
 
 export default function BookingModal({
   center,
@@ -20,13 +21,7 @@ export default function BookingModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const startLabel = new Date(slot.start_time).toLocaleString("it-IT", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-  });
+  const startLabel = formatDateTimeRome(slot.start_time);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -69,7 +64,7 @@ export default function BookingModal({
 
         <div className="card-subtle" style={{ marginBottom: "0.9rem", fontSize: "0.88rem" }}>
           <div>
-            <strong>Orario (UTC):</strong> {startLabel} (1 ora)
+            <strong>Orario:</strong> {startLabel} (1 ora)
           </div>
           <div>
             <strong>Formato:</strong> Calcio a {configAvailability.format} ·{" "}
