@@ -237,3 +237,119 @@ def test_notification_dispatcher_channels():
     asyncio.run(dispatcher.dispatch(notif, user))
 
     assert delivered == ["A:Test alert", "B:Matteo Rossi"]
+
+
+def test_google_auth_request_schema_validation():
+    from app.schemas.auth import GoogleAuthRequest
+
+    valid = GoogleAuthRequest(credential="a" * 32, city="  Modena  ")
+    assert valid.city == "Modena"
+    assert valid.role.value == "PLAYER"
+    assert valid.mode == "login"
+
+    reg = GoogleAuthRequest(credential="a" * 32, mode="register")
+    assert reg.mode == "register"
+
+    with pytest.raises(ValidationError):
+        GoogleAuthRequest(credential="short")
+
+    with pytest.raises(ValidationError):
+        GoogleAuthRequest(credential="a" * 32, mode="invalid")
+
+
+def test_user_profile_update_validation():
+    from app.schemas.auth import UserPreferencesUpdate
+
+    valid = UserPreferencesUpdate(
+        full_name="  Luca Pedrazzi  ",
+        age=24,
+        city="  Modena  ",
+        preferred_play_time="Sera (19:00–23:00)",
+        preferred_play_days="Weekend",
+    )
+    assert valid.full_name == "Luca Pedrazzi"
+    assert valid.age == 24
+    assert valid.city == "Modena"
+    assert valid.preferred_play_days == "Weekend"
+
+    cleared_age = UserPreferencesUpdate(age=None)
+    assert cleared_age.age is None
+
+    with pytest.raises(ValidationError):
+        UserPreferencesUpdate(age=5)
+
+    with pytest.raises(ValidationError):
+        UserPreferencesUpdate(age=120)
+
+
+def test_update_schemas_reject_explicit_null_for_non_nullable_fields():
+    from app.schemas.booking import BookingUpdate
+    from app.schemas.center import CenterUpdate, PhysicalPitchUpdate, PitchConfigUpdate
+    from app.schemas.ticket import TicketUpdate
+
+    # Campi nullable su BookingUpdate devono accettare None esplicito (cancellazione)
+    valid_booking_upd = BookingUpdate(notes=None, needed_roles=None, price_per_player=None)
+    assert valid_booking_upd.notes is None
+
+    # Campi non annullabili su BookingUpdate devono rifiutare None esplicito
+    for bad_payload in (
+        {"open_lobby": None},
+        {"missing_players": None},
+        {"needed_position": None},
+    ):
+        with pytest.raises(ValidationError):
+            BookingUpdate(**bad_payload)
+
+    with pytest.raises(ValidationError):
+        CenterUpdate(name=None)
+    with pytest.raises(ValidationError):
+        PhysicalPitchUpdate(status=None)
+    with pytest.raises(ValidationError):
+        PitchConfigUpdate(price_per_hour=None)
+    with pytest.raises(ValidationError):
+        TicketUpdate(severity=None)
+
+
+def test_user_center_notification_out_utc_serialization():
+    from app.models.enums import NotificationType, PartnershipStatus, PlayerPosition, UserRole
+    from app.schemas.auth import UserOut
+    from app.schemas.center import CenterOut
+    from app.schemas.notification import NotificationOut
+
+    naive = datetime(2026, 12, 4, 15, 30)
+
+    user_dump = UserOut(
+        id=1,
+        email="luca@studenti.unimore.it",
+        full_name="Luca Pedrazzi",
+        role=UserRole.PLAYER,
+        preferred_position=PlayerPosition.CENTROCAMPISTA,
+        city="Modena",
+        notify_open_matches=True,
+        telegram_chat_id=None,
+        created_at=naive,
+    ).model_dump(mode="json")
+    assert user_dump["created_at"].endswith("+00:00")
+
+    center_dump = CenterOut(
+        id=1,
+        manager_id=2,
+        name="CUS Modena (Demo)",
+        city="Modena",
+        address="Via Campi 161",
+        latitude=44.629,
+        longitude=10.949,
+        partnership_status=PartnershipStatus.APPROVED,
+        created_at=naive,
+        physical_pitches=[],
+    ).model_dump(mode="json")
+    assert center_dump["created_at"].endswith("+00:00")
+
+    notif_dump = NotificationOut(
+        id=1,
+        type=NotificationType.PLAYER_JOINED,
+        message="Test",
+        is_read=False,
+        created_at=naive,
+    ).model_dump(mode="json")
+    assert notif_dump["created_at"].endswith("+00:00")

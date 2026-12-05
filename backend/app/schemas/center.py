@@ -1,10 +1,24 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from app.models.enums import PartnershipStatus, PitchStatus, SplitGroup, SurfaceType
+from app.services.conflict_engine import ensure_utc
 
 ALLOWED_FORMATS = {5, 7, 9, 11}
+
+
+class _NonNullableUpdateModel(BaseModel):
+    """Base per schemi PUT i cui campi corrispondono a colonne DB NOT NULL."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    @field_validator("*")
+    @classmethod
+    def reject_null_fields(cls, value):
+        if value is None:
+            raise ValueError("Questo campo non può essere null")
+        return value
 
 
 # --- Configurazioni prenotabili (PitchConfig) ---
@@ -31,9 +45,7 @@ class PitchConfigCreate(BaseModel):
         return self
 
 
-class PitchConfigUpdate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
+class PitchConfigUpdate(_NonNullableUpdateModel):
     label: str | None = Field(default=None, min_length=2, max_length=150)
     requires_approval: bool | None = None
     price_per_hour: float | None = Field(default=None, gt=0)
@@ -73,9 +85,7 @@ class PhysicalPitchCreate(BaseModel):
     status: PitchStatus = PitchStatus.ACTIVE
 
 
-class PhysicalPitchUpdate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
+class PhysicalPitchUpdate(_NonNullableUpdateModel):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     surface_type: SurfaceType | None = None
     is_covered: bool | None = None
@@ -109,9 +119,7 @@ class CenterCreate(BaseModel):
     longitude: float = Field(..., ge=-180.0, le=180.0)
 
 
-class CenterUpdate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
+class CenterUpdate(_NonNullableUpdateModel):
     name: str | None = Field(default=None, min_length=2, max_length=150)
     city: str | None = Field(default=None, min_length=2, max_length=100)
     address: str | None = Field(default=None, min_length=5, max_length=255)
@@ -134,5 +142,9 @@ class CenterOut(BaseModel):
     partnership_status: PartnershipStatus
     created_at: datetime
     physical_pitches: list[PhysicalPitchOut] = []
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        return ensure_utc(value).isoformat()
 
     model_config = ConfigDict(from_attributes=True)

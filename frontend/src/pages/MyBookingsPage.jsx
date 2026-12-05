@@ -10,9 +10,11 @@ import {
   Users,
 } from "lucide-react";
 import { bookingsApi } from "../api/client.js";
+import GoogleCalendarButton from "../components/GoogleCalendarButton.jsx";
+import MatchShareActions from "../components/MatchShareActions.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
-import { formatDateRangeRome, getRomeDateIso } from "../utils/datetime.js";
+import { formatDateRangeRome, getRomeDateIso, parseUtcIso } from "../utils/datetime.js";
 
 const STATUS_BADGES = {
   CONFIRMED: { cls: "badge-green", label: "Confermata" },
@@ -30,10 +32,16 @@ const POSITION_LABELS = {
   ATTACCANTE: "Attaccante",
 };
 
+const SKILL_LEVEL_LABELS = {
+  PRINCIPIANTE: "Principiante",
+  INTERMEDIO: "Intermedio",
+  COMPETITIVO: "Competitivo",
+};
+
 function isBookingActive(b, now = new Date()) {
   return (
     (b.status === "CONFIRMED" || b.status === "PENDING_APPROVAL") &&
-    new Date(b.end_time) >= now
+    parseUtcIso(b.end_time) >= now
   );
 }
 
@@ -55,6 +63,7 @@ export default function MyBookingsPage() {
     missing_players: 1,
     needed_position: "ANY",
     needed_roles: "",
+    skill_level: "ANY",
     price_per_player: 5,
     notes: "",
   });
@@ -121,15 +130,15 @@ export default function MyBookingsPage() {
 
     return [...filtered].sort((a, b) => {
       if (filter === "active" || filter === "pending") {
-        return new Date(a.start_time) - new Date(b.start_time);
+        return parseUtcIso(a.start_time) - parseUtcIso(b.start_time);
       }
       if (filter === "all") {
         const aActive = isBookingActive(a, now) ? 0 : 1;
         const bActive = isBookingActive(b, now) ? 0 : 1;
         if (aActive !== bActive) return aActive - bActive;
-        if (aActive === 0) return new Date(a.start_time) - new Date(b.start_time);
+        if (aActive === 0) return parseUtcIso(a.start_time) - parseUtcIso(b.start_time);
       }
-      return new Date(b.start_time) - new Date(a.start_time);
+      return parseUtcIso(b.start_time) - parseUtcIso(a.start_time);
     });
   }, [bookings, filter]);
 
@@ -141,6 +150,7 @@ export default function MyBookingsPage() {
       missing_players: booking.missing_players || 1,
       needed_position: booking.needed_position || "ANY",
       needed_roles: booking.needed_roles || "",
+      skill_level: booking.skill_level || "ANY",
       price_per_player: booking.price_per_player ?? "",
       notes: booking.notes || "",
     });
@@ -330,6 +340,11 @@ export default function MyBookingsPage() {
                             Lobby aperta · {b.missing_players} {b.missing_players === 1 ? "posto" : "posti"}
                           </span>
                         )}
+                        {b.skill_level && b.skill_level !== "ANY" && (
+                          <span className="badge badge-gray">
+                            Livello: {SKILL_LEVEL_LABELS[b.skill_level] || b.skill_level}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -445,6 +460,21 @@ export default function MyBookingsPage() {
                                 }
                               />
                             </div>
+                            <div className="form-group">
+                              <label className="form-label">Livello consigliato</label>
+                              <select
+                                className="form-control"
+                                value={editForm.skill_level}
+                                onChange={(e) =>
+                                  setEditForm((f) => ({ ...f, skill_level: e.target.value }))
+                                }
+                              >
+                                <option value="ANY">Tutti i livelli</option>
+                                <option value="PRINCIPIANTE">Principiante</option>
+                                <option value="INTERMEDIO">Intermedio</option>
+                                <option value="COMPETITIVO">Competitivo</option>
+                              </select>
+                            </div>
                           </div>
                         )}
 
@@ -486,6 +516,40 @@ export default function MyBookingsPage() {
                           <ExternalLink size={15} />
                           Vai al centro
                         </button>
+
+                        {(b.status === "CONFIRMED" || b.status === "PENDING_APPROVAL") && (
+                          <>
+                            <GoogleCalendarButton
+                              title={`Partita Calcio a ${b.pitch_format} · ${b.center_name}`}
+                              startTime={b.start_time}
+                              endTime={b.end_time}
+                              location={
+                                b.center_address
+                                  ? `${b.center_name}, ${b.center_address}`
+                                  : [b.center_name, b.center_city].filter(Boolean).join(", ")
+                              }
+                              description={`Campo: ${b.pitch_config_label}${b.notes ? `\nNote: ${b.notes}` : ""}\nPrenotato su PitchPulse`}
+                              label="Google Calendar"
+                            />
+                            <MatchShareActions
+                              bookingId={b.id}
+                              centerId={b.center_id}
+                              centerName={b.center_name}
+                              centerAddress={b.center_address || ""}
+                              pitchLabel={b.pitch_config_label}
+                              pitchFormat={b.pitch_format}
+                              startTime={b.start_time}
+                              endTime={b.end_time}
+                              pricePerPlayer={b.price_per_player}
+                              openLobby={b.open_lobby}
+                              missingPlayers={b.missing_players}
+                              neededPosition={b.needed_position}
+                              skillLevel={b.skill_level || "ANY"}
+                              notes={b.notes || ""}
+                              compact={true}
+                            />
+                          </>
+                        )}
 
                         {canModify && (
                           <>

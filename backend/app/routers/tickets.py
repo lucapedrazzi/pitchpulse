@@ -23,7 +23,7 @@ from app.models.maintenance import MaintenanceTicket
 from app.models.user import User
 from app.schemas.ticket import TicketOut, TicketUpdate
 from app.security import get_current_user, get_optional_current_user
-from app.services.conflict_engine import is_night_slot
+from app.services.conflict_engine import ensure_utc, is_night_slot
 from app.services.notifier import create_and_push_notification
 from app.services.ticket_strategies import get_ticket_impact_strategy
 from app.services.ws_manager import ws_manager
@@ -33,7 +33,23 @@ router = APIRouter(prefix="/api/tickets", tags=["maintenance & tickets"])
 UPLOAD_DIR = Path(__file__).resolve().parent.parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+COMPATIBLE_IMAGE_EXTENSIONS = {
+    ".jpg": {".jpg", ".jpeg"},
+    ".png": {".png"},
+    ".webp": {".webp"},
+}
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+def detect_image_format(content: bytes) -> str | None:
+    """Verifica i magic bytes reali del file caricato per JPEG, PNG e WEBP."""
+    if content.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return ".webp"
+    return None
 
 
 def _ticket_query(db: Session):
@@ -76,7 +92,7 @@ def _is_center_staff(user: User, center_manager_id: int) -> bool:
 
 
 async def _save_upload(photo: UploadFile) -> str:
-    """Valida estensione e dimensione dell'immagine allegata salvandola in backend/uploads/."""
+    """Valida estensione, dimensione e magic bytes dell'immagine salvandola in backend/uploads/."""
     ext = Path(photo.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
@@ -95,7 +111,14 @@ async def _save_upload(photo: UploadFile) -> str:
             detail="L'immagine supera la dimensione massima consentita di 5 MB",
         )
 
-    filename = f"{uuid.uuid4().hex}{ext}"
+    detected = detect_image_format(content)
+    if detected is None or ext not in COMPATIBLE_IMAGE_EXTENSIONS[detected]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Il contenuto del file non corrisponde a un'immagine valida (JPEG, PNG o WEBP)",
+        )
+
+    filename = f"{uuid.uuid4().hex}{detected}"
     (UPLOAD_DIR / filename).write_bytes(content)
     return f"/uploads/{filename}"
 
@@ -118,6 +141,16 @@ async def _sync_pitch_status_and_impact(
     Ricalcola lo stato del terreno fisico dai ticket attivi e propaga eventuali blocchi
     alle prenotazioni confermate future (totale, solo serale o solo settore SVG colpito).
     """
+    # Acquisisce lock esclusivo sul terreno fisico per sincronizzare stato e blocchi prenotazioni
+    # con eventuali create_booking o decide_split_request concorrenti
+    pitch = (
+        db.query(PhysicalPitch)
+        .filter(PhysicalPitch.id == pitch.id)
+        .populate_existing()
+        .with_for_update()
+        .one()
+    )
+
     active_tickets = (
         db.query(MaintenanceTicket)
         .filter(
@@ -165,7 +198,7 @@ async def _sync_pitch_status_and_impact(
             if is_impacted:
                 booking.status = BookingStatus.MAINT_BLOCKED
                 booking.open_lobby = False
-                slot_str = booking.start_time.strftime("%d/%m %H:%M")
+                slot_str = ensure_utc(booking.start_time).strftime("%d/%m %H:%M")
                 affected_organizers.append((booking.organizer_id, cfg.label, slot_str))
 
     db.commit()
@@ -300,6 +333,8 @@ async def create_ticket(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
 
     is_staff = _is_center_staff(current_user, pitch.center.manager_id)
+    if pitch.center.partnership_status != PartnershipStatus.APPROVED and not is_staff:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
     effective_severity = severity if is_staff else TicketSeverity.LOW
 
     photo_url = await _save_upload(photo) if photo is not None and photo.filename else None
@@ -370,7 +405,8 @@ async def update_ticket(
             )
 
     for field, value in updates.items():
-        setattr(ticket, field, value.strip() if isinstance(value, str) else value)
+        if value is not None:
+            setattr(ticket, field, value.strip() if isinstance(value, str) else value)
 
     db.commit()
     await _sync_pitch_status_and_impact(db, pitch, trigger_ticket=ticket)

@@ -1,4 +1,8 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
 class Settings(BaseSettings):
@@ -9,9 +13,13 @@ class Settings(BaseSettings):
     )
     jwt_secret: str = "dev-secret-change-me"
     telegram_bot_token: str = ""
+    google_client_id: str = ""
     frontend_origin: str = "http://localhost:5173"
+    cookie_secure: bool = False
+    access_token_expire_minutes: int = 30
+    refresh_token_expire_days: int = 7
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(BACKEND_ENV_FILE, ".env"), extra="ignore")
 
 
 settings = Settings()

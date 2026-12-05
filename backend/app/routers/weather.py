@@ -5,8 +5,10 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
 from app.models.center import Center, PhysicalPitch, PitchConfig
-from app.models.enums import PartnershipStatus, PitchStatus
+from app.models.enums import PartnershipStatus, PitchStatus, UserRole
+from app.models.user import User
 from app.schemas.weather import CenterWeatherOut, CoveredAlternativeOut
+from app.security import get_optional_current_user
 from app.services.weather_service import fetch_hourly_weather
 
 router = APIRouter(prefix="/api/weather", tags=["weather"])
@@ -16,6 +18,7 @@ router = APIRouter(prefix="/api/weather", tags=["weather"])
 async def get_center_weather(
     center_id: int,
     target_date: date = Query(..., description="Data previsione YYYY-MM-DD"),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -25,6 +28,13 @@ async def get_center_weather(
     center = db.get(Center, center_id)
     if center is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
+    if center.partnership_status != PartnershipStatus.APPROVED:
+        is_staff = current_user is not None and (
+            current_user.role == UserRole.PLATFORM_ADMIN
+            or (current_user.role == UserRole.CENTER_MANAGER and center.manager_id == current_user.id)
+        )
+        if not is_staff:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
 
     available, cached, hours = await fetch_hourly_weather(
         latitude=center.latitude,

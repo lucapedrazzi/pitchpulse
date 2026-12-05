@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Map as MapIcon, MapPin } from "lucide-react";
+import { ArrowLeft, Bell, BellOff, Map as MapIcon, MapPin } from "lucide-react";
 import { bookingsApi, centersApi, weatherApi } from "../api/client.js";
+import GoogleCalendarButton from "../components/GoogleCalendarButton.jsx";
+import MatchShareActions from "../components/MatchShareActions.jsx";
 import { SlotWeatherBox, WeatherForecastCard } from "../components/WeatherWidget.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
-import { formatDateTimeRome, formatTimeRome } from "../utils/datetime.js";
+import { formatDateRangeRome, formatTimeRome, parseUtcIso } from "../utils/datetime.js";
+
+const DURATION_OPTIONS = [
+  { minutes: 60, label: "1h" },
+  { minutes: 90, label: "1h30" },
+  { minutes: 120, label: "2h" },
+];
+
+function canExtendSlot(cfg, slot) {
+  if (!cfg || !slot) return false;
+  const endMs = parseUtcIso(slot.end_time).getTime();
+  return cfg.slots.some(
+    (s) => s.status === "AVAILABLE" && parseUtcIso(s.start_time).getTime() === endMs
+  );
+}
 
 function getLocalDateIso(offsetDays = 1) {
   const d = new Date();
@@ -36,19 +52,38 @@ export default function CenterBookingPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [lastCreatedBooking, setLastCreatedBooking] = useState(null);
 
-  // Stato prenotazione inline sullo slot selezionato
+  // Stato prenotazione inline sullo slot selezionato + avvisi slot occupati
   const [selected, setSelected] = useState(null); // { cfg, slot }
+  const [watchedSlot, setWatchedSlot] = useState(null); // { cfg, slot }
+  const [slotAlerts, setSlotAlerts] = useState([]);
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [durationMinutes, setDurationMinutes] = useState(60);
   const [openLobby, setOpenLobby] = useState(false);
   const [missingPlayers, setMissingPlayers] = useState(1);
   const [neededPosition, setNeededPosition] = useState("PORTIERE");
   const [neededRoles, setNeededRoles] = useState("1 Portiere");
+  const [skillLevel, setSkillLevel] = useState("ANY");
   const [pricePerPlayer, setPricePerPlayer] = useState(5);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [bookingError, setBookingError] = useState("");
 
   const confirmRef = useRef(null);
+
+  const loadAlerts = useCallback(async () => {
+    if (!user || !centerId) {
+      setSlotAlerts([]);
+      return;
+    }
+    try {
+      const list = await bookingsApi.listAlerts(centerId);
+      setSlotAlerts(list || []);
+    } catch {
+      setSlotAlerts([]);
+    }
+  }, [user, centerId]);
 
   const loadCenterAndSchedule = useCallback(async () => {
     if (!centerId || !targetDate) return;
@@ -77,15 +112,23 @@ export default function CenterBookingPage() {
 
   useEffect(() => {
     setSelected(null);
+    setWatchedSlot(null);
     loadCenterAndSchedule();
   }, [loadCenterAndSchedule]);
+
+  useEffect(() => {
+    loadAlerts();
+  }, [loadAlerts]);
 
   useEffect(() => {
     if (!lastEvent) return;
     if (lastEvent.type === "SLOT_UPDATED" || lastEvent.type === "PITCH_STATUS_CHANGED") {
       loadCenterAndSchedule();
+      loadAlerts();
+    } else if (lastEvent.type === "NOTIFICATION") {
+      loadAlerts();
     }
-  }, [lastEvent, loadCenterAndSchedule]);
+  }, [lastEvent, loadCenterAndSchedule, loadAlerts]);
 
   const changeDate = (nextDate) => {
     const clean = nextDate || tomorrowIso;
@@ -93,15 +136,99 @@ export default function CenterBookingPage() {
     setSearchParams({ date: clean }, { replace: true });
   };
 
+  const canExtendSelected = selected ? canExtendSlot(selected.cfg, selected.slot) : false;
+  const effectiveDurationMinutes = canExtendSelected ? durationMinutes : 60;
+  const selectedEndIso = selected
+    ? new Date(
+        parseUtcIso(selected.slot.start_time).getTime() + effectiveDurationMinutes * 60_000
+      ).toISOString()
+    : null;
+  const totalPitchPrice = selected
+    ? Number((selected.cfg.price_per_hour * (effectiveDurationMinutes / 60)).toFixed(2))
+    : 0;
+
   const handleSelectSlot = (cfg, slot) => {
     if (slot.status !== "AVAILABLE") return;
+    setWatchedSlot(null);
     setSelected({ cfg, slot });
+    setDurationMinutes(60);
+    setSkillLevel(user?.skill_level || "ANY");
     setBookingError("");
     setFeedback("");
+    setLastCreatedBooking(null);
     setPricePerPlayer(Number((cfg.price_per_hour / (cfg.format * 2)).toFixed(1)));
     setTimeout(() => {
       confirmRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }, 50);
+  };
+
+  const handleSelectOccupiedSlot = (cfg, slot) => {
+    if (slot.status !== "UNAVAILABLE") return;
+    setSelected(null);
+    setWatchedSlot({ cfg, slot });
+    setBookingError("");
+    setFeedback("");
+    setTimeout(() => {
+      confirmRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 50);
+  };
+
+  const findSlotAlert = (cfg, slot) => {
+    if (!cfg || !slot) return null;
+    const slotMs = parseUtcIso(slot.start_time).getTime();
+    return (
+      slotAlerts.find(
+        (a) =>
+          a.pitch_config_id === cfg.pitch_config_id &&
+          parseUtcIso(a.start_time).getTime() === slotMs
+      ) || null
+    );
+  };
+
+  const handleEnableAlert = async () => {
+    if (!watchedSlot) return;
+    if (!user) {
+      navigate("/auth");
+      return;
+    }
+    setAlertBusy(true);
+    setError("");
+    try {
+      await bookingsApi.createAlert({
+        pitch_config_id: watchedSlot.cfg.pitch_config_id,
+        start_time: watchedSlot.slot.start_time,
+        end_time: watchedSlot.slot.end_time,
+      });
+      await loadAlerts();
+      setFeedback(
+        `Avviso attivo per ${watchedSlot.cfg.label} (${formatTimeRome(watchedSlot.slot.start_time)}): ti avviseremo appena si libera!`
+      );
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const handleDisableAlert = async (alertId) => {
+    setAlertBusy(true);
+    setError("");
+    try {
+      await bookingsApi.deleteAlert(alertId);
+      await loadAlerts();
+      setFeedback("Avviso sullo slot disattivato.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const handleDurationChange = (nextMinutes) => {
+    if (!selected) return;
+    setDurationMinutes(nextMinutes);
+    const nextTotal = selected.cfg.price_per_hour * (nextMinutes / 60);
+    setPricePerPlayer(Number((nextTotal / (selected.cfg.format * 2)).toFixed(1)));
   };
 
   const handleConfirmBooking = async (e) => {
@@ -110,7 +237,7 @@ export default function CenterBookingPage() {
       navigate("/auth");
       return;
     }
-    if (!selected) return;
+    if (!selected || !selectedEndIso) return;
 
     setSubmitting(true);
     setBookingError("");
@@ -118,15 +245,42 @@ export default function CenterBookingPage() {
       const created = await bookingsApi.create({
         pitch_config_id: selected.cfg.pitch_config_id,
         start_time: selected.slot.start_time,
-        end_time: selected.slot.end_time,
+        end_time: selectedEndIso,
         open_lobby: openLobby,
         missing_players: openLobby ? Number(missingPlayers) : 0,
         needed_position: openLobby ? neededPosition : "ANY",
         needed_roles: openLobby ? neededRoles : null,
+        skill_level: openLobby ? skillLevel : "ANY",
         price_per_player: openLobby ? Number(pricePerPlayer) : null,
         notes: notes || null,
       });
+      const startFinal = created.start_time || selected.slot.start_time;
+      const endFinal = created.end_time || selectedEndIso;
+      const computedPerPlayer = Number(
+        (totalPitchPrice / (selected.cfg.format * 2)).toFixed(2)
+      );
+      setLastCreatedBooking({
+        bookingId: created.id,
+        centerId: center.id,
+        centerName: center.name,
+        centerAddress: center.address,
+        pitchLabel: created.pitch_config_label || selected.cfg.label,
+        pitchFormat: selected.cfg.format,
+        title: `Partita Calcio a ${selected.cfg.format} · ${center.name}`,
+        startTime: startFinal,
+        endTime: endFinal,
+        location: `${center.name}, ${center.address}`,
+        description: `Campo: ${created.pitch_config_label || selected.cfg.label}${notes ? `\nNote: ${notes}` : ""}\nPrenotato su PitchPulse`,
+        totalPrice: totalPitchPrice,
+        pricePerPlayer: openLobby ? Number(pricePerPlayer) : computedPerPlayer,
+        openLobby: created.open_lobby,
+        missingPlayers: created.missing_players,
+        neededPosition: created.needed_position,
+        skillLevel: created.skill_level || "ANY",
+        notes: created.notes || "",
+      });
       setSelected(null);
+      setDurationMinutes(60);
       setNotes("");
       setFeedback(
         created.status === "PENDING_APPROVAL"
@@ -158,7 +312,7 @@ export default function CenterBookingPage() {
   const selectedHourWeather =
     selected && weather?.available
       ? weather.hours.find(
-          (h) => h.hour === new Date(selected.slot.start_time).getUTCHours()
+          (h) => h.hour === parseUtcIso(selected.slot.start_time).getUTCHours()
         ) || null
       : null;
 
@@ -184,13 +338,43 @@ export default function CenterBookingPage() {
           }}
         >
           <span>{feedback}</span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => navigate("/bookings")}
-          >
-            Vedi le mie prenotazioni
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            {lastCreatedBooking && (
+              <>
+                <GoogleCalendarButton
+                  title={lastCreatedBooking.title}
+                  startTime={lastCreatedBooking.startTime}
+                  endTime={lastCreatedBooking.endTime}
+                  location={lastCreatedBooking.location}
+                  description={lastCreatedBooking.description}
+                />
+                <MatchShareActions
+                  bookingId={lastCreatedBooking.bookingId}
+                  centerId={lastCreatedBooking.centerId}
+                  centerName={lastCreatedBooking.centerName}
+                  centerAddress={lastCreatedBooking.centerAddress}
+                  pitchLabel={lastCreatedBooking.pitchLabel}
+                  pitchFormat={lastCreatedBooking.pitchFormat}
+                  startTime={lastCreatedBooking.startTime}
+                  endTime={lastCreatedBooking.endTime}
+                  pricePerPlayer={lastCreatedBooking.pricePerPlayer}
+                  totalPrice={lastCreatedBooking.totalPrice}
+                  openLobby={lastCreatedBooking.openLobby}
+                  missingPlayers={lastCreatedBooking.missingPlayers}
+                  neededPosition={lastCreatedBooking.neededPosition}
+                  skillLevel={lastCreatedBooking.skillLevel}
+                  notes={lastCreatedBooking.notes}
+                />
+              </>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => navigate("/bookings")}
+            >
+              Vedi le mie prenotazioni
+            </button>
+          </div>
         </div>
       )}
 
@@ -356,33 +540,77 @@ export default function CenterBookingPage() {
                             selected &&
                             selected.cfg.pitch_config_id === cfg.pitch_config_id &&
                             selected.slot.start_time === slot.start_time;
+                          const isCoveredBySpan =
+                            Boolean(selected) &&
+                            effectiveDurationMinutes > 60 &&
+                            selected.cfg.pitch_config_id === cfg.pitch_config_id &&
+                            parseUtcIso(slot.start_time).getTime() ===
+                              parseUtcIso(selected.slot.end_time).getTime();
+                          const activeAlert =
+                            slot.status === "UNAVAILABLE" ? findSlotAlert(cfg, slot) : null;
 
                           const cssClass = isSelected
                             ? "selected"
-                            : slot.status === "AVAILABLE"
-                              ? "available"
-                              : slot.status === "PENDING_APPROVAL"
-                                ? "pending"
-                                : "unavailable";
+                            : isCoveredBySpan
+                              ? "selected-span"
+                              : slot.status === "AVAILABLE"
+                                ? "available"
+                                : slot.status === "PENDING_APPROVAL"
+                                  ? "pending"
+                                  : activeAlert
+                                    ? "watched"
+                                    : "unavailable";
+
+                          const handleSlotClick = () => {
+                            if (slot.status === "AVAILABLE") {
+                              handleSelectSlot(cfg, slot);
+                            } else if (slot.status === "UNAVAILABLE") {
+                              handleSelectOccupiedSlot(cfg, slot);
+                            }
+                          };
 
                           return (
                             <button
                               key={slot.start_time}
                               type="button"
                               className={`slot-btn ${cssClass}`}
-                              title={slot.reason || "Clicca per selezionare questo orario"}
-                              disabled={slot.status !== "AVAILABLE"}
-                              onClick={() => handleSelectSlot(cfg, slot)}
+                              title={
+                                slot.status === "UNAVAILABLE"
+                                  ? `${slot.reason || "Slot occupato"} — Clicca per attivare "Avvisami se si libera"`
+                                  : slot.reason || "Clicca per selezionare questo orario"
+                              }
+                              disabled={slot.status === "PENDING_APPROVAL"}
+                              onClick={handleSlotClick}
                             >
                               <div>{hourLabel}</div>
-                              <div style={{ fontSize: "0.74rem", fontWeight: 500 }}>
+                              <div
+                                style={{
+                                  fontSize: "0.74rem",
+                                  fontWeight: 500,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  gap: "0.2rem",
+                                }}
+                              >
                                 {isSelected
                                   ? "Selezionato"
-                                  : slot.status === "AVAILABLE"
-                                    ? "Libero"
-                                    : slot.status === "PENDING_APPROVAL"
-                                      ? "In attesa"
-                                      : "Occupato"}
+                                  : isCoveredBySpan
+                                    ? effectiveDurationMinutes === 90
+                                      ? "+30 min"
+                                      : "+1h"
+                                    : slot.status === "AVAILABLE"
+                                      ? "Libero"
+                                      : slot.status === "PENDING_APPROVAL"
+                                        ? "In attesa"
+                                        : activeAlert
+                                          ? (
+                                            <>
+                                              <Bell size={11} aria-hidden="true" />
+                                              Avviso
+                                            </>
+                                          )
+                                          : "Occupato"}
                               </div>
                             </button>
                           );
@@ -401,17 +629,54 @@ export default function CenterBookingPage() {
                   <div>
                     <h2 className="card-title">Riepilogo Prenotazione</h2>
                     <p style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
-                      {selected.cfg.label} · {formatDateTimeRome(selected.slot.start_time)} · €
-                      {selected.cfg.price_per_hour.toFixed(2)}/h
+                      {selected.cfg.label} · {formatDateRangeRome(selected.slot.start_time, selectedEndIso)} · €
+                      {totalPitchPrice.toFixed(2)} (€{selected.cfg.price_per_hour.toFixed(2)}/h)
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setSelected(null)}
-                  >
-                    Cambia ora
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <GoogleCalendarButton
+                      title={`Partita Calcio a ${selected.cfg.format} · ${center.name}`}
+                      startTime={selected.slot.start_time}
+                      endTime={selectedEndIso}
+                      location={`${center.name}, ${center.address}`}
+                      description={`Campo: ${selected.cfg.label}${notes ? `\nNote: ${notes}` : ""}\nPrenotato su PitchPulse`}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setSelected(null)}
+                    >
+                      Cambia ora
+                    </button>
+                  </div>
+                </div>
+
+                {/* Scelta durata partita (1h / 1h30 / 2h) */}
+                <div className="form-group" style={{ marginBottom: "0.85rem" }}>
+                  <label className="form-label">Durata partita</label>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+                    <div className="pill-row">
+                      {DURATION_OPTIONS.map((opt) => {
+                        const disabled = opt.minutes > 60 && !canExtendSelected;
+                        return (
+                          <button
+                            key={opt.minutes}
+                            type="button"
+                            className={`pill-btn ${effectiveDurationMinutes === opt.minutes ? "active" : ""}`}
+                            disabled={disabled}
+                            onClick={() => handleDurationChange(opt.minutes)}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!canExtendSelected && (
+                      <span style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
+                        Lo slot successivo non è disponibile (durata massima 1h).
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Meteo specifico per l'ora scelta */}
@@ -490,6 +755,19 @@ export default function CenterBookingPage() {
                           onChange={(e) => setPricePerPlayer(e.target.value)}
                         />
                       </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label">Livello consigliato</label>
+                        <select
+                          className="form-control"
+                          value={skillLevel}
+                          onChange={(e) => setSkillLevel(e.target.value)}
+                        >
+                          <option value="ANY">Tutti i livelli</option>
+                          <option value="PRINCIPIANTE">Principiante</option>
+                          <option value="INTERMEDIO">Intermedio</option>
+                          <option value="COMPETITIVO">Competitivo</option>
+                        </select>
+                      </div>
                     </div>
                   )}
 
@@ -530,6 +808,76 @@ export default function CenterBookingPage() {
                 </form>
               </div>
             )}
+
+            {/* Pannello "Avvisami se si libera" per slot occupati */}
+            {watchedSlot && (() => {
+              const activeAlert = findSlotAlert(watchedSlot.cfg, watchedSlot.slot);
+              return (
+                <div
+                  ref={confirmRef}
+                  className="card"
+                  style={{ marginBottom: "1.1rem", borderColor: "#fb923c" }}
+                >
+                  <div className="card-header" style={{ marginBottom: "0.4rem" }}>
+                    <div>
+                      <h2 className="card-title" style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                        <Bell size={18} color="#ea580c" />
+                        Avvisami se si libera
+                      </h2>
+                      <p style={{ fontSize: "0.9rem", color: "var(--muted)" }}>
+                        {watchedSlot.cfg.label} ·{" "}
+                        {formatDateRangeRome(watchedSlot.slot.start_time, watchedSlot.slot.end_time)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setWatchedSlot(null)}
+                    >
+                      Chiudi
+                    </button>
+                  </div>
+
+                  <p style={{ fontSize: "0.88rem", color: "var(--muted)", marginBottom: "0.9rem" }}>
+                    {watchedSlot.slot.reason || "Questo orario è attualmente occupato."} Attiva un
+                    avviso per ricevere una notifica in tempo reale (WebSocket / Telegram) se un
+                    giocatore annulla la prenotazione.
+                  </p>
+
+                  {user ? (
+                    activeAlert ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={alertBusy}
+                        onClick={() => handleDisableAlert(activeAlert.id)}
+                      >
+                        <BellOff size={15} />
+                        {alertBusy ? "Disattivazione..." : "Disattiva avviso"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={alertBusy}
+                        onClick={handleEnableAlert}
+                      >
+                        <Bell size={15} />
+                        {alertBusy ? "Attivazione..." : "Attiva avviso"}
+                      </button>
+                    )
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => navigate("/auth")}
+                    >
+                      Accedi per attivare l&apos;avviso
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Meteo completo della giornata stile iOS/Android in basso */}
             <WeatherForecastCard

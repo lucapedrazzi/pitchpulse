@@ -9,6 +9,7 @@ import {
   LogOut,
   Map as MapIcon,
   ShieldCheck,
+  User as UserIcon,
   Users,
   Wrench,
 } from "lucide-react";
@@ -31,9 +32,9 @@ export default function Navbar() {
   const isManager = user && (user.role === "CENTER_MANAGER" || user.role === "PLATFORM_ADMIN");
   const isAdmin = user && user.role === "PLATFORM_ADMIN";
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setOpenBell(false);
-    logout();
+    await logout();
     navigate("/");
   };
 
@@ -151,9 +152,16 @@ export default function Navbar() {
               </div>
             )}
 
-            <span className="badge badge-green" title={user.email}>
-              {user.full_name.split(" ")[0]} · {ROLE_LABELS[user.role] || user.role}
-            </span>
+            <NavLink
+              to="/profile"
+              className={({ isActive }) => `profile-pill ${isActive ? "active" : ""}`}
+              title={`Personalizza profilo (${user.email})`}
+            >
+              <UserIcon size={14} />
+              <span>
+                {user.full_name.split(" ")[0]} · {ROLE_LABELS[user.role] || user.role}
+              </span>
+            </NavLink>
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
               <LogOut size={15} />
               Esci

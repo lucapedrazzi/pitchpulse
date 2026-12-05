@@ -10,6 +10,7 @@ import MaintenancePage from "./pages/MaintenancePage.jsx";
 import ManagerDashboard from "./pages/ManagerDashboard.jsx";
 import MapPage from "./pages/MapPage.jsx";
 import MyBookingsPage from "./pages/MyBookingsPage.jsx";
+import ProfilePage from "./pages/ProfilePage.jsx";
 
 export default function App() {
   const { toast, dismissToast } = useLive();
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/" element={<ExplorePage />} />
         <Route path="/map" element={<MapPage />} />
         <Route path="/bookings" element={<MyBookingsPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         <Route path="/centers/:centerId" element={<CenterBookingPage />} />
         <Route path="/lobby" element={<LobbyPage />} />
         <Route path="/maintenance" element={<MaintenancePage />} />

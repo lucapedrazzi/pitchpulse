@@ -1,26 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { authApi, getStoredToken, setStoredToken } from "../api/client.js";
+import { authApi } from "../api/client.js";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => getStoredToken());
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(Boolean(getStoredToken()));
+  const [loading, setLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
-    const currentToken = getStoredToken();
-    if (!currentToken) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
     try {
-      const profile = await authApi.me();
-      setUser(profile);
+      const session = await authApi.session();
+      setUser(session?.authenticated ? session.user : null);
     } catch {
-      setStoredToken(null);
-      setToken(null);
       setUser(null);
     } finally {
       setLoading(false);
@@ -33,29 +24,35 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const res = await authApi.loginJson(email, password);
-    setStoredToken(res.access_token);
-    setToken(res.access_token);
     setUser(res.user);
     return res.user;
   };
 
   const register = async (payload) => {
     const res = await authApi.register(payload);
-    setStoredToken(res.access_token);
-    setToken(res.access_token);
     setUser(res.user);
     return res.user;
   };
 
-  const logout = () => {
-    setStoredToken(null);
-    setToken(null);
-    setUser(null);
+  const loginWithGoogle = async (payload) => {
+    const res = await authApi.googleLogin(payload);
+    setUser(res.user);
+    return res.user;
+  };
+
+  const logout = async () => {
+    try {
+      await authApi.logout();
+    } catch {
+      // Anche in caso di errore di rete azzera lo stato locale
+    } finally {
+      setUser(null);
+    }
   };
 
   return (
     <AuthContext.Provider
-      value={{ user, token, loading, login, register, logout, refreshUser }}
+      value={{ user, loading, login, register, loginWithGoogle, logout, refreshUser }}
     >
       {children}
     </AuthContext.Provider>

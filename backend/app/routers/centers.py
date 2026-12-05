@@ -1,9 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session, selectinload
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.center import Center, PhysicalPitch, PitchConfig
-from app.models.enums import PartnershipStatus, UserRole
+from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.center import (
     CenterCreate,
@@ -19,24 +18,9 @@ from app.schemas.center import (
     PitchPresetApply,
 )
 from app.security import get_optional_current_user, require_roles
-from app.services.pitch_factory import PitchLayoutFactory
+from app.services.center_service import CenterService
 
 router = APIRouter(prefix="/api/centers", tags=["centers & pitches"])
-
-
-def _query_centers_with_pitches(db: Session):
-    """Eager loading per evitare il problema delle N+1 query su terreni e configurazioni."""
-    return db.query(Center).options(
-        selectinload(Center.physical_pitches).selectinload(PhysicalPitch.configs)
-    )
-
-
-def _ensure_center_access(center: Center, user: User) -> None:
-    if user.role != UserRole.PLATFORM_ADMIN and center.manager_id != user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Non sei il gestore autorizzato di questo centro sportivo",
-        )
 
 
 # --- Lettura Centri (Mappa Cittadina, Gestore, Admin) ---
@@ -49,29 +33,7 @@ def list_approved_centers(
     db: Session = Depends(get_db),
 ):
     """Restituisce i centri sportivi con collaborazione APPROVED visibili sulla mappa cittadina."""
-    centers = (
-        _query_centers_with_pitches(db)
-        .filter(Center.partnership_status == PartnershipStatus.APPROVED)
-        .order_by(Center.name.asc())
-        .all()
-    )
-
-    if format is None and is_covered is None:
-        return centers
-
-    filtered: list[Center] = []
-    for center in centers:
-        matching_pitch = any(
-            (is_covered is None or pitch.is_covered == is_covered)
-            and (
-                format is None
-                or any(cfg.is_active and cfg.format == format for cfg in pitch.configs)
-            )
-            for pitch in center.physical_pitches
-        )
-        if matching_pitch:
-            filtered.append(center)
-    return filtered
+    return CenterService(db).list_approved(pitch_format=format, is_covered=is_covered)
 
 
 @router.get("/my", response_model=list[CenterOut])
@@ -80,12 +42,7 @@ def list_my_centers(
     db: Session = Depends(get_db),
 ):
     """Restituisce tutti i centri gestiti dall'utente corrente (inclusi quelli PENDING)."""
-    return (
-        _query_centers_with_pitches(db)
-        .filter(Center.manager_id == current_user.id)
-        .order_by(Center.created_at.desc())
-        .all()
-    )
+    return CenterService(db).list_by_manager(current_user)
 
 
 @router.get("/admin/all", response_model=list[CenterOut])
@@ -94,7 +51,7 @@ def list_all_centers_admin(
     db: Session = Depends(get_db),
 ):
     """Pannello Admin: elenca tutti i centri sportivi (PENDING, APPROVED, SUSPENDED)."""
-    return _query_centers_with_pitches(db).order_by(Center.created_at.desc()).all()
+    return CenterService(db).list_all()
 
 
 @router.get("/{center_id}", response_model=CenterOut)
@@ -104,16 +61,7 @@ def get_center_detail(
     db: Session = Depends(get_db),
 ):
     """Dettaglio completo di un singolo centro sportivo (visibile solo se APPROVED, o a gestore/admin)."""
-    center = _query_centers_with_pitches(db).filter(Center.id == center_id).first()
-    if center is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
-    if center.partnership_status != PartnershipStatus.APPROVED:
-        is_owner = current_user is not None and (
-            current_user.role == UserRole.PLATFORM_ADMIN or center.manager_id == current_user.id
-        )
-        if not is_owner:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
-    return center
+    return CenterService(db).get_detail(center_id, current_user)
 
 
 # --- CRUD Centri & Flusso Collaborazione ---
@@ -126,24 +74,7 @@ def create_center(
     db: Session = Depends(get_db),
 ):
     """Candida un nuovo centro sportivo alla rete cittadina (PENDING finché l'Admin non approva)."""
-    initial_status = (
-        PartnershipStatus.APPROVED
-        if current_user.role == UserRole.PLATFORM_ADMIN
-        else PartnershipStatus.PENDING
-    )
-    center = Center(
-        manager_id=current_user.id,
-        name=payload.name.strip(),
-        city=payload.city.strip(),
-        address=payload.address.strip(),
-        latitude=payload.latitude,
-        longitude=payload.longitude,
-        partnership_status=initial_status,
-    )
-    db.add(center)
-    db.commit()
-    db.refresh(center)
-    return center
+    return CenterService(db).create_center(payload, current_user)
 
 
 @router.put("/{center_id}", response_model=CenterOut)
@@ -154,17 +85,7 @@ def update_center(
     db: Session = Depends(get_db),
 ):
     """Aggiorna anagrafica e coordinate di un centro sportivo."""
-    center = _query_centers_with_pitches(db).filter(Center.id == center_id).first()
-    if center is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
-    _ensure_center_access(center, current_user)
-
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(center, field, value.strip() if isinstance(value, str) else value)
-
-    db.commit()
-    db.refresh(center)
-    return center
+    return CenterService(db).update_center(center_id, payload, current_user)
 
 
 @router.patch("/{center_id}/partnership", response_model=CenterOut)
@@ -175,14 +96,7 @@ def update_partnership_status(
     db: Session = Depends(get_db),
 ):
     """Solo PLATFORM_ADMIN: approva o sospende la collaborazione di un centro sportivo."""
-    center = _query_centers_with_pitches(db).filter(Center.id == center_id).first()
-    if center is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
-
-    center.partnership_status = payload.partnership_status
-    db.commit()
-    db.refresh(center)
-    return center
+    return CenterService(db).update_partnership_status(center_id, payload)
 
 
 @router.delete("/{center_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -192,13 +106,7 @@ def delete_center(
     db: Session = Depends(get_db),
 ):
     """Elimina un centro sportivo e le relative strutture associate."""
-    center = db.get(Center, center_id)
-    if center is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
-    _ensure_center_access(center, current_user)
-
-    db.delete(center)
-    db.commit()
+    CenterService(db).delete_center(center_id, current_user)
 
 
 # --- CRUD Terreni Fisici (PhysicalPitch) ---
@@ -216,23 +124,7 @@ def create_physical_pitch(
     db: Session = Depends(get_db),
 ):
     """Aggiunge un nuovo terreno fisico a un impianto sportivo."""
-    center = db.get(Center, center_id)
-    if center is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
-    _ensure_center_access(center, current_user)
-
-    pitch = PhysicalPitch(
-        center_id=center.id,
-        name=payload.name.strip(),
-        surface_type=payload.surface_type,
-        is_covered=payload.is_covered,
-        has_lighting=payload.has_lighting,
-        status=payload.status,
-    )
-    db.add(pitch)
-    db.commit()
-    db.refresh(pitch)
-    return pitch
+    return CenterService(db).create_pitch(center_id, payload, current_user)
 
 
 @router.put("/pitches/{pitch_id}", response_model=PhysicalPitchOut)
@@ -243,22 +135,7 @@ def update_physical_pitch(
     db: Session = Depends(get_db),
 ):
     """Modifica caratteristiche o stato di agibilità di un terreno fisico."""
-    pitch = (
-        db.query(PhysicalPitch)
-        .options(selectinload(PhysicalPitch.configs), selectinload(PhysicalPitch.center))
-        .filter(PhysicalPitch.id == pitch_id)
-        .first()
-    )
-    if pitch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
-    _ensure_center_access(pitch.center, current_user)
-
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(pitch, field, value.strip() if isinstance(value, str) else value)
-
-    db.commit()
-    db.refresh(pitch)
-    return pitch
+    return CenterService(db).update_pitch(pitch_id, payload, current_user)
 
 
 @router.delete("/pitches/{pitch_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -268,18 +145,7 @@ def delete_physical_pitch(
     db: Session = Depends(get_db),
 ):
     """Elimina un terreno fisico e le relative configurazioni."""
-    pitch = (
-        db.query(PhysicalPitch)
-        .options(selectinload(PhysicalPitch.center))
-        .filter(PhysicalPitch.id == pitch_id)
-        .first()
-    )
-    if pitch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
-    _ensure_center_access(pitch.center, current_user)
-
-    db.delete(pitch)
-    db.commit()
+    CenterService(db).delete_pitch(pitch_id, current_user)
 
 
 # --- CRUD Configurazioni Prenotabili / Divisioni (PitchConfig) ---
@@ -297,31 +163,7 @@ def create_pitch_config(
     db: Session = Depends(get_db),
 ):
     """Aggiunge una configurazione prenotabile/divisibile (es. Intero 11 o Settore 7 su richiesta)."""
-    pitch = (
-        db.query(PhysicalPitch)
-        .options(selectinload(PhysicalPitch.center))
-        .filter(PhysicalPitch.id == pitch_id)
-        .first()
-    )
-    if pitch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
-    _ensure_center_access(pitch.center, current_user)
-
-    config = PitchConfig(
-        physical_pitch_id=pitch.id,
-        label=payload.label.strip(),
-        format=payload.format,
-        split_group=payload.split_group,
-        zone_start=payload.zone_start,
-        zone_end=payload.zone_end,
-        requires_approval=payload.requires_approval,
-        price_per_hour=payload.price_per_hour,
-        is_active=payload.is_active,
-    )
-    db.add(config)
-    db.commit()
-    db.refresh(config)
-    return config
+    return CenterService(db).create_pitch_config(pitch_id, payload, current_user)
 
 
 @router.post(
@@ -336,33 +178,7 @@ def apply_pitch_layout_preset(
     db: Session = Depends(get_db),
 ):
     """Genera automaticamente tutte le configurazioni di un preset tramite PitchLayoutFactory."""
-    pitch = (
-        db.query(PhysicalPitch)
-        .options(selectinload(PhysicalPitch.center), selectinload(PhysicalPitch.configs))
-        .filter(PhysicalPitch.id == pitch_id)
-        .first()
-    )
-    if pitch is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terreno non trovato")
-    _ensure_center_access(pitch.center, current_user)
-
-    if any(cfg.split_group == payload.split_group for cfg in pitch.configs):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Il preset {payload.split_group.value} è già configurato su questo terreno",
-        )
-
-    created_configs = PitchLayoutFactory.build_configs(
-        physical_pitch_id=pitch.id,
-        pitch_name=pitch.name,
-        split_group=payload.split_group,
-        price_per_hour=payload.price_per_hour,
-    )
-    db.add_all(created_configs)
-    db.commit()
-    for cfg in created_configs:
-        db.refresh(cfg)
-    return created_configs
+    return CenterService(db).apply_layout_preset(pitch_id, payload, current_user)
 
 
 @router.put("/configs/{config_id}", response_model=PitchConfigOut)
@@ -373,24 +189,7 @@ def update_pitch_config(
     db: Session = Depends(get_db),
 ):
     """Modifica tariffa, richiesta di approvazione o stato attivo di una configurazione."""
-    config = (
-        db.query(PitchConfig)
-        .options(selectinload(PitchConfig.physical_pitch).selectinload(PhysicalPitch.center))
-        .filter(PitchConfig.id == config_id)
-        .first()
-    )
-    if config is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Configurazione non trovata"
-        )
-    _ensure_center_access(config.physical_pitch.center, current_user)
-
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(config, field, value.strip() if isinstance(value, str) else value)
-
-    db.commit()
-    db.refresh(config)
-    return config
+    return CenterService(db).update_pitch_config(config_id, payload, current_user)
 
 
 @router.delete("/configs/{config_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -400,17 +199,4 @@ def delete_pitch_config(
     db: Session = Depends(get_db),
 ):
     """Rimuove una configurazione prenotabile da un terreno."""
-    config = (
-        db.query(PitchConfig)
-        .options(selectinload(PitchConfig.physical_pitch).selectinload(PhysicalPitch.center))
-        .filter(PitchConfig.id == config_id)
-        .first()
-    )
-    if config is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Configurazione non trovata"
-        )
-    _ensure_center_access(config.physical_pitch.center, current_user)
-
-    db.delete(config)
-    db.commit()
+    CenterService(db).delete_pitch_config(config_id, current_user)

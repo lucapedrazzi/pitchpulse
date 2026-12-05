@@ -5,7 +5,7 @@ import { useAuth } from "./AuthContext.jsx";
 const LiveContext = createContext(null);
 
 export function LiveProvider({ children }) {
-  const { user, token } = useAuth();
+  const { user } = useAuth();
   const [wsStatus, setWsStatus] = useState("connecting");
   const [lastEvent, setLastEvent] = useState(null);
   const [notifications, setNotifications] = useState([]);
@@ -14,7 +14,7 @@ export function LiveProvider({ children }) {
   const toastTimerRef = useRef(null);
 
   const refreshNotifications = useCallback(async () => {
-    if (!token) {
+    if (!user) {
       setNotifications([]);
       setUnreadCount(0);
       return;
@@ -24,13 +24,13 @@ export function LiveProvider({ children }) {
       setNotifications(data.items || []);
       setUnreadCount(data.unread_count || 0);
     } catch {
-      // Ignora errori transitori se il token è appena cambiato
+      // Ignora errori transitori se la sessione è appena cambiata
     }
-  }, [token]);
+  }, [user]);
 
   useEffect(() => {
     refreshNotifications();
-  }, [refreshNotifications, user?.id]);
+  }, [refreshNotifications]);
 
   const showToast = useCallback((message) => {
     setToast(message);
@@ -56,8 +56,7 @@ export function LiveProvider({ children }) {
     const connect = () => {
       if (isDisposed) return;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const query = token ? `?token=${encodeURIComponent(token)}` : "";
-      const url = `${protocol}//${window.location.host}/ws${query}`;
+      const url = `${protocol}//${window.location.host}/ws`;
 
       setWsStatus("connecting");
       const socket = new WebSocket(url);
@@ -118,7 +117,7 @@ export function LiveProvider({ children }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (activeWs) activeWs.close();
     };
-  }, [token, showToast]);
+  }, [user?.id, showToast]);
 
   const markRead = async (id) => {
     const target = notifications.find((n) => n.id === id);

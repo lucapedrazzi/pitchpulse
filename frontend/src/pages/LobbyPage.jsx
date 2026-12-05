@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ClipboardList } from "lucide-react";
 import { authApi, bookingsApi, centersApi } from "../api/client.js";
+import MatchShareActions from "../components/MatchShareActions.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
-import { formatDateTimeRome } from "../utils/datetime.js";
+import { formatDateRangeRome } from "../utils/datetime.js";
 
 const POSITION_BADGES = {
   ANY: "Qualsiasi ruolo",
@@ -14,16 +15,25 @@ const POSITION_BADGES = {
   ATTACCANTE: "Attaccante",
 };
 
+const SKILL_LEVEL_BADGES = {
+  PRINCIPIANTE: "Principiante",
+  INTERMEDIO: "Intermedio",
+  COMPETITIVO: "Competitivo",
+};
+
 export default function LobbyPage() {
   const { user, refreshUser } = useAuth();
   const { lastEvent } = useLive();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const highlightedMatchId = Number(searchParams.get("match")) || null;
 
   const [matches, setMatches] = useState([]);
   const [centers, setCenters] = useState([]);
   const [formatFilter, setFormatFilter] = useState("");
   const [centerFilter, setCenterFilter] = useState("");
   const [positionFilter, setPositionFilter] = useState("");
+  const [skillFilter, setSkillFilter] = useState("");
   const [roleInputs, setRoleInputs] = useState({});
   const [prefPos, setPrefPos] = useState("JOLLY");
   const [prefCity, setPrefCity] = useState("Modena");
@@ -46,6 +56,7 @@ export default function LobbyPage() {
           format: formatFilter,
           center_id: centerFilter,
           needed_position: positionFilter,
+          skill_level: skillFilter,
         }),
         centersApi.listApproved(),
       ]);
@@ -54,7 +65,7 @@ export default function LobbyPage() {
     } catch (err) {
       setMessage({ type: "error", text: err.message });
     }
-  }, [formatFilter, centerFilter, positionFilter]);
+  }, [formatFilter, centerFilter, positionFilter, skillFilter]);
 
   useEffect(() => {
     loadData();
@@ -66,6 +77,14 @@ export default function LobbyPage() {
       loadData();
     }
   }, [lastEvent, loadData]);
+
+  useEffect(() => {
+    if (!highlightedMatchId || matches.length === 0) return;
+    const el = document.getElementById(`lobby-match-${highlightedMatchId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightedMatchId, matches]);
 
   const handleJoin = async (bookingId) => {
     if (!user) {
@@ -239,6 +258,19 @@ export default function LobbyPage() {
             <option value="ATTACCANTE">Attaccante</option>
           </select>
         </div>
+        <div className="form-group" style={{ marginBottom: 0, minWidth: "165px" }}>
+          <label className="form-label">Livello</label>
+          <select
+            className="form-control"
+            value={skillFilter}
+            onChange={(e) => setSkillFilter(e.target.value)}
+          >
+            <option value="">Tutti i livelli</option>
+            <option value="PRINCIPIANTE">Principiante</option>
+            <option value="INTERMEDIO">Intermedio</option>
+            <option value="COMPETITIVO">Competitivo</option>
+          </select>
+        </div>
       </div>
 
       {matches.length === 0 ? (
@@ -253,15 +285,27 @@ export default function LobbyPage() {
             const isOrganizer = user && m.organizer_id === user.id;
             const alreadyJoined =
               user && m.participants.some((p) => p.user_id === user.id);
+            const isHighlighted = highlightedMatchId === m.id;
 
             return (
-              <div key={m.id} className="card" style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+              <div
+                key={m.id}
+                id={`lobby-match-${m.id}`}
+                className={`card ${isHighlighted ? "lobby-card-highlighted" : ""}`}
+                style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}
+              >
                 <div className="card-header" style={{ marginBottom: 0 }}>
                   <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
                     <span className="badge badge-blue">Calcio a {m.pitch_format}</span>
                     <span className="badge badge-green">
                       Cerca: {POSITION_BADGES[m.needed_position] || m.needed_position}
                     </span>
+                    {m.skill_level && m.skill_level !== "ANY" && (
+                      <span className="badge badge-gray">
+                        Livello: {SKILL_LEVEL_BADGES[m.skill_level] || m.skill_level}
+                      </span>
+                    )}
+                    {isHighlighted && <span className="badge badge-blue">Partita condivisa</span>}
                   </div>
                   <span className="badge badge-amber">
                     Mancano {m.missing_players} giocatori
@@ -277,7 +321,7 @@ export default function LobbyPage() {
 
                 <div className="card-subtle" style={{ fontSize: "0.85rem" }}>
                   <div>
-                    <strong>Quando:</strong> {formatDateTimeRome(m.start_time)}
+                    <strong>Quando:</strong> {formatDateRangeRome(m.start_time, m.end_time)}
                   </div>
                   <div>
                     <strong>Organizzatore:</strong> {m.organizer_name}
@@ -307,17 +351,29 @@ export default function LobbyPage() {
                   </div>
                 )}
 
-                <div style={{ marginTop: "auto", paddingTop: "0.4rem" }}>
+                <div
+                  style={{
+                    marginTop: "auto",
+                    paddingTop: "0.4rem",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.55rem",
+                  }}
+                >
                   {isOrganizer ? (
-                    <span className="badge badge-green">Sei l&apos;organizzatore</span>
+                    <div>
+                      <span className="badge badge-green">Sei l&apos;organizzatore</span>
+                    </div>
                   ) : alreadyJoined ? (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={() => handleLeave(m.id)}
-                    >
-                      Lascia partita
-                    </button>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => handleLeave(m.id)}
+                      >
+                        Lascia partita
+                      </button>
+                    </div>
                   ) : (
                     <div style={{ display: "flex", gap: "0.5rem" }}>
                       <input
@@ -339,6 +395,24 @@ export default function LobbyPage() {
                       </button>
                     </div>
                   )}
+
+                  <MatchShareActions
+                    bookingId={m.id}
+                    centerId={m.center_id}
+                    centerName={m.center_name}
+                    centerAddress={m.center_address || ""}
+                    pitchLabel={m.pitch_config_label}
+                    pitchFormat={m.pitch_format}
+                    startTime={m.start_time}
+                    endTime={m.end_time}
+                    pricePerPlayer={m.price_per_player}
+                    openLobby={true}
+                    missingPlayers={m.missing_players}
+                    neededPosition={m.needed_position}
+                    skillLevel={m.skill_level || "ANY"}
+                    notes={m.notes || ""}
+                    compact={true}
+                  />
                 </div>
               </div>
             );

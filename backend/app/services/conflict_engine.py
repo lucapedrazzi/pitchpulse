@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.booking import Booking
-from app.models.center import PhysicalPitch, PitchConfig
+from app.models.center import Center, PhysicalPitch, PitchConfig
 from app.models.enums import (
     BookingStatus,
     PartnershipStatus,
@@ -60,10 +60,25 @@ def check_pitch_config_availability(
 
     pitch_query = db.query(PhysicalPitch).filter(PhysicalPitch.id == config.physical_pitch_id)
     if lock_pitch:
-        pitch_query = pitch_query.with_for_update()
+        # populate_existing() evita letture stantie dall'identity map dopo l'acquisizione del lock
+        pitch_query = pitch_query.populate_existing().with_for_update()
     physical_pitch = pitch_query.one()
 
-    center = physical_pitch.center
+    if lock_pitch:
+        config = (
+            db.query(PitchConfig)
+            .populate_existing()
+            .filter(PitchConfig.id == config.id)
+            .one_or_none()
+        )
+        if config is None:
+            return False, "Configurazione campo non più disponibile"
+
+    center = (
+        db.query(Center).populate_existing().filter(Center.id == physical_pitch.center_id).one()
+        if lock_pitch
+        else physical_pitch.center
+    )
     if not config.is_active:
         return False, "Configurazione campo attualmente disattivata"
     if center.partnership_status != PartnershipStatus.APPROVED:

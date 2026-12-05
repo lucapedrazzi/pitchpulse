@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,8 @@ from app.models.enums import UserRole
 from app.models.user import User
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = 24
+ACCESS_COOKIE_NAME = "pp_access_token"
+REFRESH_COOKIE_NAME = "pp_refresh_token"
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 oauth2_optional_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
@@ -29,50 +30,85 @@ def verify_password(raw_password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(user_id: int, role: UserRole) -> str:
-    """Crea un token JWT firmato contenente l'ID utente, il ruolo e la scadenza."""
-    expire = datetime.now(timezone.utc) + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
+    """Crea un JWT access token a breve durata firmato con segreto HS256."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
     payload = {
         "sub": str(user_id),
         "role": role.value,
+        "type": "access",
         "exp": expire,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
 
 
-def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
-) -> User:
-    """Dependency FastAPI: valida il Bearer token JWT e carica l'utente dal DB."""
-    credentials_error = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Token non valido o scaduto",
-        headers={"WWW-Authenticate": "Bearer"},
+def create_refresh_token(user_id: int, role: UserRole) -> str:
+    """Crea un JWT refresh token a lunga durata da conservare in cookie HttpOnly."""
+    expire = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
+    payload = {
+        "sub": str(user_id),
+        "role": role.value,
+        "type": "refresh",
+        "exp": expire,
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+
+
+def decode_token(token: str, expected_type: str | None = None) -> dict:
+    """Decodifica un JWT e verifica opzionalmente il claim 'type' (access vs refresh)."""
+    payload = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
+    token_type = payload.get("type")
+    if expected_type == "refresh" and token_type != "refresh":
+        raise jwt.InvalidTokenError("Token refresh non valido")
+    if expected_type == "access" and token_type == "refresh":
+        raise jwt.InvalidTokenError("Un refresh token non può essere usato come access token")
+    return payload
+
+
+def set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+    """Imposta access token e refresh token in cookie HttpOnly con SameSite=Lax."""
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=access_token,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+        max_age=settings.access_token_expire_minutes * 60,
     )
-    try:
-        payload = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
-        user_id_str: str | None = payload.get("sub")
-        if user_id_str is None:
-            raise credentials_error
-        user_id = int(user_id_str)
-    except (jwt.PyJWTError, ValueError):
-        raise credentials_error
-
-    user = db.get(User, user_id)
-    if user is None:
-        raise credentials_error
-    return user
+    response.set_cookie(
+        key=REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/api/auth",
+        max_age=settings.refresh_token_expire_days * 86400,
+    )
 
 
-def get_optional_current_user(
-    token: str | None = Depends(oauth2_optional_scheme),
-    db: Session = Depends(get_db),
-) -> User | None:
-    """Dependency opzionale: restituisce l'utente autenticato oppure None se anonimo/token invalido."""
+def clear_auth_cookies(response: Response) -> None:
+    """Rimuove i cookie di autenticazione dal browser al logout o in caso di sessione scaduta."""
+    response.delete_cookie(
+        key=ACCESS_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path="/api/auth",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+
+
+def _load_user_from_access_token(token: str | None, db: Session) -> User | None:
     if not token:
         return None
     try:
-        payload = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
+        payload = decode_token(token, expected_type="access")
         user_id_str: str | None = payload.get("sub")
         if user_id_str is None:
             return None
@@ -80,6 +116,33 @@ def get_optional_current_user(
     except (jwt.PyJWTError, ValueError):
         return None
     return db.get(User, user_id)
+
+
+def get_current_user(
+    request: Request,
+    bearer_token: str | None = Depends(oauth2_optional_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Dependency FastAPI: valida Bearer token JWT oppure cookie HttpOnly e carica l'utente."""
+    token = bearer_token or request.cookies.get(ACCESS_COOKIE_NAME)
+    user = _load_user_from_access_token(token, db)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token non valido o scaduto",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def get_optional_current_user(
+    request: Request,
+    bearer_token: str | None = Depends(oauth2_optional_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Dependency opzionale: restituisce l'utente autenticato oppure None se anonimo/token invalido."""
+    token = bearer_token or request.cookies.get(ACCESS_COOKIE_NAME)
+    return _load_user_from_access_token(token, db)
 
 
 def require_roles(*allowed_roles: UserRole):

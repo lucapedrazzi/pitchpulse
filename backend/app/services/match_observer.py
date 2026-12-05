@@ -1,15 +1,19 @@
 """Implementazione del Design Pattern Observer per gli annunci 'Manca il Decimo'."""
 
 from abc import ABC, abstractmethod
+from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
+from app.models.booking import SlotAlert
+from app.models.center import PitchConfig
 from app.models.enums import NeededPosition, NotificationType, PlayerPosition, UserRole
 from app.models.user import User
-from app.services.notifier import create_and_push_notification
+from app.services.conflict_engine import check_pitch_config_availability, ensure_utc
+from app.services.notifier import create_and_push_notifications_batch
 from app.services.ws_manager import ws_manager
 
 POSITION_LABELS = {
@@ -65,7 +69,7 @@ class RoleMatchNotificationObserver(MatchObserver):
             query = query.filter(User.preferred_position.in_(matching_positions))
 
         candidates = query.all()
-        slot_label = event.start_time.strftime("%d/%m %H:%M")
+        slot_label = ensure_utc(event.start_time).strftime("%d/%m %H:%M")
         role_label = POSITION_LABELS.get(event.needed_position)
         role_hint = f" ({role_label})" if role_label else ""
 
@@ -74,15 +78,15 @@ class RoleMatchNotificationObserver(MatchObserver):
             f"{event.pitch_label} ({slot_label} UTC)!"
         )
 
-        for target in candidates:
-            if target.id in event.already_participant_ids:
-                continue
-            await create_and_push_notification(
-                db=db,
-                user_id=target.id,
-                notif_type=NotificationType.MATCH_ROLE_ALERT,
-                message=message,
-            )
+        eligible_targets = [
+            target for target in candidates if target.id not in event.already_participant_ids
+        ]
+        await create_and_push_notifications_batch(
+            db=db,
+            recipients=eligible_targets,
+            notif_type=NotificationType.MATCH_ROLE_ALERT,
+            message=message,
+        )
 
 
 class LobbyBroadcastObserver(MatchObserver):
@@ -120,3 +124,119 @@ class MatchEventPublisher:
 match_event_publisher = MatchEventPublisher()
 match_event_publisher.attach(RoleMatchNotificationObserver())
 match_event_publisher.attach(LobbyBroadcastObserver())
+
+
+# --- Observer per Avvisi "Avvisami se si libera" sugli slot occupati ---
+
+
+@dataclass(frozen=True)
+class SlotFreedEvent:
+    """Evento emesso quando una prenotazione viene annullata liberando un terreno fisico."""
+
+    booking_id: int
+    cancelled_by_user_id: int
+    physical_pitch_id: int
+    center_id: int
+    center_name: str
+    start_time: datetime
+    end_time: datetime
+
+
+class SlotObserver(ABC):
+    """Interfaccia Observer per reagire alla liberazione di uno slot su un terreno fisico."""
+
+    @abstractmethod
+    async def update(self, event: SlotFreedEvent, db: Session) -> None:
+        """Elabora la liberazione dello slot notificando eventuali giocatori in lista d'attesa."""
+
+
+class SlotFreedNotificationObserver(SlotObserver):
+    """
+    Observer concreto: individua gli avvisi SlotAlert attivi compatibili sullo stesso terreno
+    fisico, verifica che la configurazione sia effettivamente tornata libera e notifica i giocatori
+    tramite WebSocket + Telegram (NotificationDispatcher).
+    """
+
+    async def update(self, event: SlotFreedEvent, db: Session) -> None:
+        now_utc = datetime.now(timezone.utc)
+        start_utc = ensure_utc(event.start_time)
+        end_utc = ensure_utc(event.end_time)
+
+        alerts = (
+            db.query(SlotAlert)
+            .join(PitchConfig, SlotAlert.pitch_config_id == PitchConfig.id)
+            .options(selectinload(SlotAlert.user), selectinload(SlotAlert.pitch_config))
+            .filter(
+                PitchConfig.physical_pitch_id == event.physical_pitch_id,
+                SlotAlert.is_active.is_(True),
+                SlotAlert.start_time < end_utc,
+                SlotAlert.end_time > start_utc,
+                SlotAlert.end_time >= now_utc,
+                SlotAlert.user_id != event.cancelled_by_user_id,
+            )
+            .all()
+        )
+        if not alerts:
+            return
+
+        grouped_recipients: dict[tuple[str, str], dict[int, User]] = defaultdict(dict)
+        triggered_any = False
+        for alert in alerts:
+            is_free, _ = check_pitch_config_availability(
+                db=db,
+                config=alert.pitch_config,
+                start_time=alert.start_time,
+                end_time=alert.end_time,
+                lock_pitch=False,
+            )
+            if not is_free:
+                continue
+
+            alert.is_active = False
+            alert.notified_at = now_utc
+            triggered_any = True
+            slot_label = ensure_utc(alert.start_time).strftime("%d/%m %H:%M")
+            key = (alert.pitch_config.label, slot_label)
+            if alert.user is not None:
+                grouped_recipients[key][alert.user_id] = alert.user
+
+        if not triggered_any:
+            return
+
+        db.commit()
+
+        for (pitch_label, slot_label), user_map in grouped_recipients.items():
+            recipients = list(user_map.values())
+            message = (
+                f"Si è liberato lo slot '{pitch_label}' ({slot_label} UTC) "
+                f"al {event.center_name}! Prenotalo subito."
+            )
+            await create_and_push_notifications_batch(
+                db=db,
+                recipients=recipients,
+                notif_type=NotificationType.SLOT_FREED,
+                message=message,
+            )
+
+
+class SlotEventPublisher:
+    """Subject (Publisher) del pattern Observer per gli avvisi 'Avvisami se si libera'."""
+
+    def __init__(self) -> None:
+        self._observers: list[SlotObserver] = []
+
+    def attach(self, observer: SlotObserver) -> None:
+        if observer not in self._observers:
+            self._observers.append(observer)
+
+    def detach(self, observer: SlotObserver) -> None:
+        if observer in self._observers:
+            self._observers.remove(observer)
+
+    async def notify(self, event: SlotFreedEvent, db: Session) -> None:
+        for observer in list(self._observers):
+            await observer.update(event, db)
+
+
+slot_event_publisher = SlotEventPublisher()
+slot_event_publisher.attach(SlotFreedNotificationObserver())

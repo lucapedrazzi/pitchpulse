@@ -30,6 +30,7 @@ class Booking(Base):
         nullable=False,
     )
     needed_roles: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    skill_level: Mapped[str] = mapped_column(String(20), default="ANY", nullable=False)
     price_per_player: Mapped[float | None] = mapped_column(Float, nullable=True)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -67,3 +68,30 @@ class LobbyParticipant(Base):
 
     booking = relationship("Booking", back_populates="participants")
     user = relationship("User", back_populates="lobby_participations")
+
+
+class SlotAlert(Base):
+    """Avviso 'Avvisami se si libera' su uno slot occupato (Pattern Observer)."""
+
+    __tablename__ = "slot_alerts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "pitch_config_id", "start_time", name="uq_slot_alert_user_cfg_start"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
+    pitch_config_id: Mapped[int] = mapped_column(
+        ForeignKey("pitch_configs.id"), index=True, nullable=False
+    )
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User")
+    pitch_config = relationship("PitchConfig")

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, String
+from sqlalchemy import Boolean, DateTime, Enum as SqlEnum, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -29,6 +29,10 @@ class User(Base):
     city: Mapped[str] = mapped_column(String(100), default="Modena", nullable=False)
     notify_open_matches: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     telegram_chat_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    preferred_play_time: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    preferred_play_days: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    skill_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

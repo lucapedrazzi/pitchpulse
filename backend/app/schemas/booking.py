@@ -1,9 +1,12 @@
 from datetime import datetime, timedelta
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from app.models.enums import BookingStatus, NeededPosition, SplitGroup
 from app.services.conflict_engine import ensure_utc
+
+MatchSkillLevel = Literal["ANY", "PRINCIPIANTE", "INTERMEDIO", "COMPETITIVO"]
 
 
 class BookingCreate(BaseModel):
@@ -16,6 +19,7 @@ class BookingCreate(BaseModel):
     missing_players: int = Field(default=0, ge=0, le=21)
     needed_position: NeededPosition = NeededPosition.ANY
     needed_roles: str | None = Field(default=None, max_length=200)
+    skill_level: MatchSkillLevel = "ANY"
     price_per_player: float | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=500)
 
@@ -42,8 +46,16 @@ class BookingUpdate(BaseModel):
     missing_players: int | None = Field(default=None, ge=0, le=21)
     needed_position: NeededPosition | None = None
     needed_roles: str | None = Field(default=None, max_length=200)
+    skill_level: MatchSkillLevel | None = None
     price_per_player: float | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("open_lobby", "missing_players", "needed_position", "skill_level")
+    @classmethod
+    def reject_null_required_fields(cls, value):
+        if value is None:
+            raise ValueError("Questo campo non può essere null")
+        return value
 
 
 class SplitDecision(BaseModel):
@@ -81,6 +93,8 @@ class BookingOut(BaseModel):
     physical_pitch_name: str
     center_id: int
     center_name: str
+    center_address: str = ""
+    center_city: str = ""
     organizer_id: int
     organizer_name: str
     start_time: datetime
@@ -90,6 +104,7 @@ class BookingOut(BaseModel):
     missing_players: int
     needed_position: NeededPosition
     needed_roles: str | None
+    skill_level: str = "ANY"
     price_per_player: float | None
     notes: str | None
     created_at: datetime
@@ -122,3 +137,36 @@ class PitchConfigAvailabilityOut(BaseModel):
     requires_approval: bool
     price_per_hour: float
     slots: list[SlotAvailabilityOut]
+
+
+class SlotAlertCreate(BaseModel):
+    pitch_config_id: int
+    start_time: datetime
+    end_time: datetime
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        start_utc = ensure_utc(self.start_time)
+        end_utc = ensure_utc(self.end_time)
+        if end_utc <= start_utc:
+            raise ValueError("end_time deve essere successivo a start_time")
+        self.start_time = start_utc
+        self.end_time = end_utc
+        return self
+
+
+class SlotAlertOut(BaseModel):
+    id: int
+    user_id: int
+    pitch_config_id: int
+    pitch_config_label: str
+    center_id: int
+    center_name: str
+    start_time: datetime
+    end_time: datetime
+    is_active: bool
+    created_at: datetime
+
+    @field_serializer("start_time", "end_time", "created_at")
+    def serialize_alert_datetimes(self, value: datetime) -> str:
+        return ensure_utc(value).isoformat()

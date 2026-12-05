@@ -1,15 +1,25 @@
-const TOKEN_STORAGE_KEY = "pitchpulse_token";
-
-export function getStoredToken() {
-  return localStorage.getItem(TOKEN_STORAGE_KEY);
+// Pulizia una tantum di eventuali token legacy rimasti in localStorage
+try {
+  localStorage.removeItem("pitchpulse_token");
+} catch {
+  // Ignora se localStorage non è disponibile
 }
 
-export function setStoredToken(token) {
-  if (token) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+let refreshPromise = null;
+
+async function trySilentRefresh() {
+  if (!refreshPromise) {
+    refreshPromise = fetch("/api/auth/refresh", {
+      method: "POST",
+      credentials: "include",
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
+  return refreshPromise;
 }
 
 function buildQuery(params = {}) {
@@ -24,26 +34,32 @@ function buildQuery(params = {}) {
 }
 
 /**
- * Wrapper centralizzato su fetch(): allega il token JWT e normalizza gli errori FastAPI/Pydantic.
+ * Wrapper centralizzato su fetch(): invia cookie HttpOnly di sessione, gestisce il refresh
+ * silenzioso su 401 e normalizza gli errori FastAPI/Pydantic.
  */
 export async function apiFetch(path, options = {}) {
-  const token = getStoredToken();
-  const isFormData = options.body instanceof FormData;
+  const { _retried = false, ...fetchOptions } = options;
+  const isFormData = fetchOptions.body instanceof FormData;
   const headers = {
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
 
   if (!isFormData && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
   }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
 
   const response = await fetch(path, {
-    ...options,
+    ...fetchOptions,
     headers,
+    credentials: "include",
   });
+
+  if (response.status === 401 && !_retried && !path.startsWith("/api/auth/")) {
+    const refreshed = await trySilentRefresh();
+    if (refreshed) {
+      return apiFetch(path, { ...fetchOptions, _retried: true });
+    }
+  }
 
   if (response.status === 204) {
     return null;
@@ -75,6 +91,9 @@ export async function apiFetch(path, options = {}) {
 }
 
 export const authApi = {
+  session: () => apiFetch("/api/auth/session"),
+  refresh: () => apiFetch("/api/auth/refresh", { method: "POST" }),
+  logout: () => apiFetch("/api/auth/logout", { method: "POST" }),
   loginJson: (email, password) =>
     apiFetch("/api/auth/login-json", {
       method: "POST",
@@ -85,7 +104,14 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  googleConfig: () => apiFetch("/api/auth/google/config"),
+  googleLogin: (payload) =>
+    apiFetch("/api/auth/google", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   me: () => apiFetch("/api/auth/me"),
+  stats: () => apiFetch("/api/auth/me/stats"),
   updateTelegram: (chatId) =>
     apiFetch(`/api/auth/me/telegram${buildQuery({ telegram_chat_id: chatId || "" })}`, {
       method: "PATCH",
@@ -182,6 +208,14 @@ export const bookingsApi = {
       body: JSON.stringify({ chosen_role }),
     }),
   leaveLobby: (id) => apiFetch(`/api/bookings/${id}/leave`, { method: "DELETE" }),
+  listAlerts: (centerId = null) =>
+    apiFetch(`/api/bookings/alerts${buildQuery({ center_id: centerId })}`),
+  createAlert: (payload) =>
+    apiFetch("/api/bookings/alerts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteAlert: (alertId) => apiFetch(`/api/bookings/alerts/${alertId}`, { method: "DELETE" }),
 };
 
 export const ticketsApi = {

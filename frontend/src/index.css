@@ -360,6 +360,17 @@ a {
   background: #fee2e2;
 }
 
+.btn-whatsapp {
+  background: #ecfdf5;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.btn-whatsapp:hover:not(:disabled) {
+  background: #dcfce7;
+  border-color: #4ade80;
+}
+
 .btn-sm {
   min-height: 36px;
   padding: 0.4rem 0.75rem;
@@ -529,6 +540,18 @@ a {
   box-shadow: 0 0 0 3px rgba(0, 119, 255, 0.25);
 }
 
+.slot-btn.selected-span {
+  background: #e0f2fe;
+  border-color: var(--primary);
+  color: #0369a1;
+  box-shadow: 0 0 0 2px rgba(0, 119, 255, 0.16);
+}
+
+.lobby-card-highlighted {
+  border: 2px solid var(--primary);
+  box-shadow: 0 10px 28px rgba(0, 119, 255, 0.14);
+}
+
 .slot-btn.pending {
   background: #fffbeb;
   border-color: #f59e0b;
@@ -539,9 +562,61 @@ a {
 .slot-btn.unavailable {
   background: #f1f5f9;
   border-color: #e2e8f0;
-  color: #94a3b8;
-  cursor: not-allowed;
-  text-decoration: line-through;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.slot-btn.unavailable:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.slot-btn.watched {
+  background: #fff7ed;
+  border-color: #fb923c;
+  color: #c2410c;
+  cursor: pointer;
+}
+
+.slot-btn.watched:hover {
+  background: #ffedd5;
+  border-color: #f97316;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.15rem;
+}
+
+.stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.stat-value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--primary);
+  line-height: 1.1;
+}
+
+.stat-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .weather-banner {
@@ -684,13 +759,6 @@ a {
   font-size: 0.84rem;
   font-weight: 700;
   line-height: 1.1;
-}
-
-.ios-weather-utc {
-  font-size: 0.64rem;
-  opacity: 0.78;
-  font-weight: 600;
-  letter-spacing: 0.03em;
 }
 
 .ios-weather-prob {
@@ -914,6 +982,50 @@ a {
   border-radius: 8px;
   margin-top: 0.5rem;
   border: 1px solid var(--border);
+}
+
+/* --- Pulsante & Pagina Profilo --- */
+.profile-pill {
+  padding: 0.32rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border: 1.5px solid #bfdbfe;
+  background: #f0f7ff;
+  color: #0052cc;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.profile-pill:hover {
+  background: #e0f2fe;
+  border-color: #0077ff;
+  color: #0044b3;
+}
+
+.profile-pill.active {
+  background: linear-gradient(135deg, #0077ff 0%, #00a8ff 100%);
+  color: #ffffff;
+  border-color: #0077ff;
+}
+
+.profile-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0077ff 0%, #00a8ff 100%);
+  color: #ffffff;
+  font-size: 1.35rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 8px 20px rgba(0, 119, 255, 0.25);
 }
 
 @media (max-width: 860px) {

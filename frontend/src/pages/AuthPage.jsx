@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import GoogleAuthButton from "../components/GoogleAuthButton.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const DEMO_ACCOUNTS = [
@@ -10,7 +11,7 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function AuthPage() {
-  const { login, register } = useAuth();
+  const { login, register, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
 
   const [mode, setMode] = useState("login");
@@ -23,11 +24,13 @@ export default function AuthPage() {
   const [notifyOpenMatches, setNotifyOpenMatches] = useState(true);
   const [telegramChatId, setTelegramChatId] = useState("");
   const [error, setError] = useState("");
+  const [switchHint, setSwitchHint] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    setSwitchHint("");
     setSubmitting(true);
     try {
       if (mode === "login") {
@@ -54,12 +57,40 @@ export default function AuthPage() {
 
   const quickLogin = async (demoEmail) => {
     setError("");
+    setSwitchHint("");
     setSubmitting(true);
     try {
       await login(demoEmail, "pitchpulse123");
       navigate("/");
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    setError("");
+    setSwitchHint("");
+    setSubmitting(true);
+    try {
+      await loginWithGoogle({
+        credential,
+        mode,
+        role: mode === "register" ? role : "PLAYER",
+        preferred_position: mode === "register" ? preferredPosition : "JOLLY",
+        city: mode === "register" ? city || "Modena" : "Modena",
+        notify_open_matches: mode === "register" ? notifyOpenMatches : true,
+      });
+      navigate("/");
+    } catch (err) {
+      const msg = err.message || "";
+      setError(msg);
+      if (mode === "login" && msg.toLowerCase().includes("non esistente")) {
+        setSwitchHint("register");
+      } else if (mode === "register" && msg.toLowerCase().includes("esiste già")) {
+        setSwitchHint("login");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -75,6 +106,7 @@ export default function AuthPage() {
             onClick={() => {
               setMode("login");
               setError("");
+              setSwitchHint("");
             }}
           >
             Accedi
@@ -85,13 +117,52 @@ export default function AuthPage() {
             onClick={() => {
               setMode("register");
               setError("");
+              setSwitchHint("");
             }}
           >
             Registrati
           </button>
         </div>
 
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && (
+          <div
+            className="alert alert-error"
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: "0.55rem",
+            }}
+          >
+            <span>{error}</span>
+            {switchHint === "register" && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setMode("register");
+                  setError("");
+                  setSwitchHint("");
+                }}
+              >
+                Registrati ora &rarr;
+              </button>
+            )}
+            {switchHint === "login" && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setMode("login");
+                  setError("");
+                  setSwitchHint("");
+                }}
+              >
+                Vai ad Accedi &rarr;
+              </button>
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit}>
           {mode === "register" && (
@@ -202,6 +273,12 @@ export default function AuthPage() {
                 : "Crea Account"}
           </button>
         </form>
+
+        <GoogleAuthButton
+          mode={mode}
+          disabled={submitting}
+          onCredential={handleGoogleCredential}
+        />
 
         <div className="card-subtle" style={{ marginTop: "1.25rem" }}>
           <div style={{ fontSize: "0.84rem", fontWeight: 700, marginBottom: "0.5rem" }}>

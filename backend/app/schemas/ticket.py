@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.models.enums import TicketCategory, TicketSeverity, TicketStatus
 from app.services.conflict_engine import ensure_utc
@@ -14,6 +14,13 @@ class TicketUpdate(BaseModel):
     category: TicketCategory | None = None
     severity: TicketSeverity | None = None
     status: TicketStatus | None = None
+
+    @field_validator("title", "description", "category", "severity", "status")
+    @classmethod
+    def reject_null_fields(cls, value):
+        if value is None:
+            raise ValueError("Questo campo non può essere null")
+        return value
 
 
 class TicketOut(BaseModel):

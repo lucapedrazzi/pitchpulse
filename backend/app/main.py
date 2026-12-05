@@ -3,7 +3,9 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.config import settings
 from app.database import Base, engine
@@ -15,6 +17,7 @@ from app.routers.notifications import router as notifications_router
 from app.routers.tickets import router as tickets_router
 from app.routers.weather import router as weather_router
 from app.routers.ws import router as ws_router
+from app.services.exceptions import DomainError
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -24,6 +27,27 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 async def lifespan(app: FastAPI):
     """Crea le tabelle su PostgreSQL all'avvio se non esistono ancora."""
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS age INTEGER"))
+        conn.execute(
+            text("ALTER TABLE users ADD COLUMN IF NOT EXISTS preferred_play_time VARCHAR(50)")
+        )
+        conn.execute(
+            text("ALTER TABLE users ADD COLUMN IF NOT EXISTS preferred_play_days VARCHAR(30)")
+        )
+        conn.execute(
+            text("ALTER TABLE users ADD COLUMN IF NOT EXISTS skill_level VARCHAR(20)")
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE bookings ADD COLUMN IF NOT EXISTS skill_level VARCHAR(20) NOT NULL DEFAULT 'ANY'"
+            )
+        )
+    if engine.dialect.name == "postgresql":
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(
+                text("ALTER TYPE notification_type ADD VALUE IF NOT EXISTS 'SLOT_FREED'")
+            )
     yield
 
 
@@ -51,6 +75,12 @@ app.include_router(notifications_router)
 app.include_router(tickets_router)
 app.include_router(weather_router)
 app.include_router(ws_router)
+
+
+@app.exception_handler(DomainError)
+async def domain_error_handler(_request, exc: DomainError):
+    """Traduce le eccezioni di dominio dei Service in risposte HTTP strutturate."""
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.get("/health", tags=["system"])
