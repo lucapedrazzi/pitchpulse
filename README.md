@@ -108,6 +108,8 @@ erDiagram
     PHYSICAL_PITCHES ||--o{ MAINTENANCE_TICKETS : "riceve"
     USERS ||--o{ MAINTENANCE_TICKETS : "segnala"
     USERS ||--o{ NOTIFICATIONS : "riceve"
+    USERS ||--o{ SLOT_ALERTS : "attiva avviso"
+    PITCH_CONFIGS ||--o{ SLOT_ALERTS : "monitorato da"
 ```
 
 ---
