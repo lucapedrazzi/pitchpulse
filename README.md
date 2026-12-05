@@ -91,7 +91,7 @@ flowchart TB
   1. **WebSocket Hub & Waitlist Slot**: sincronizzazione live degli slot, campanella notifiche in-app e avvisi *"Avvisami se si libera"* sugli slot occupati (WebSocket + Telegram al rilascio).
   2. **Open-Meteo API + Leaflet** per mappa centri su Modena e suggerimento automatico di campi coperti in caso di pioggia.
   3. **Upload Media + Campo `<svg>` + Telegram Bot API** per segnalazioni geolocalizzate sul terreno e propagazione automatica (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
-  4. **Google Sign-In (OAuth 2.0 / GIS)** tramite `GET /api/auth/google/config` e `POST /api/auth/google` (con flussi distinti `login` → `404` se utente assente e `register` → `409` se già registrato, oltre al blocco `403` su auto-registrazione `PLATFORM_ADMIN`) e componente `GoogleAuthButton.jsx`.
+  4. **Google Sign-In (OAuth 2.0 / GIS)** tramite `GET /api/auth/google/config` e `POST /api/auth/google` (accesso o auto-registrazione in un clic al primo login con Google, con blocco `403` su auto-registrazione `PLATFORM_ADMIN`) e componente `GoogleAuthButton.jsx`.
   5. **Durata Flessibile, Invito WhatsApp, Google Calendar & Profilo con Livello/Statistiche**: selezione durata (`1h` / `1h30` / `2h`), copia invito / condivisione WhatsApp (`MatchShareActions.jsx`), esportazione su Google Calendar (`GoogleCalendarButton.jsx`), pagina `/profile` con livello di gioco (`Principiante` / `Intermedio` / `Competitivo`) + statistiche (`GET /api/auth/me/stats`) e filtro per livello su *"Manca il Decimo"*.
 
 ### Schema Relazionale (ER)
@@ -179,14 +179,15 @@ pytest
 ```
 
 ### 6. Deploy online gratuito (Render + Neon)
-PitchPulse include un `Dockerfile` multi-stage (Frontend React + Backend FastAPI sullo **stesso dominio HTTPS**, ideale per WebSocket e cookie `HttpOnly`) e un Blueprint `render.yaml`:
-1. **Database PostgreSQL su Neon (`neon.tech`)**: crea un progetto gratuito (es. regione EU Frankfurt) e copia la connection string PostgreSQL.
-2. **Hosting su Render (`render.com`)**: clicca **New + → Blueprint** e collega questo repository GitHub (verrà letto automaticamente `render.yaml`).
+PitchPulse include un `Dockerfile` multi-stage (Frontend React + Backend FastAPI sullo **stesso dominio HTTPS**, ideale per WebSocket e cookie `HttpOnly`) e un Blueprint `render.yaml`. Istanza live: `https://pitchpulse-20jy.onrender.com`.
+
+1. **Database PostgreSQL su Neon (`neon.tech`)**: crea un progetto gratuito (es. regione `aws-eu-central-1` / Frankfurt, configurazione branch in `neon.ts`) e copia la connection string PostgreSQL del ramo `production`.
+2. **Hosting su Render (`render.com`)**: crea un **Web Service** collegando questo repository GitHub con **Language: `Docker`** (`Dockerfile Path: ./Dockerfile`), oppure usa **New + → Blueprint** (`render.yaml`).
 3. **Variabili d'ambiente su Render**:
-   * `DATABASE_URL`: incolla la stringa copiata da Neon (`postgres://` o `postgresql://` vengono normalizzati automaticamente).
-   * `FRONTEND_ORIGIN`: URL pubblico assegnato da Render (es. `https://pitchpulse.onrender.com`).
+   * `DATABASE_URL`: incolla la stringa copiata da Neon (`postgres://` o `postgresql://` vengono normalizzati automaticamente in `postgresql+psycopg://`).
+   * `FRONTEND_ORIGIN`: URL pubblico assegnato da Render (es. `https://pitchpulse-20jy.onrender.com`, senza `/` finale).
    * `GOOGLE_CLIENT_ID` *(opzionale)*: il tuo Client ID Google, aggiungendo l'URL `https://<tuo-servizio>.onrender.com` tra le *Origini JavaScript autorizzate* nella Google Cloud Console.
-   * `COOKIE_SECURE=true` e `AUTO_SEED_DEMO=true` sono già preconfigurati nel Blueprint (al primo avvio popola automaticamente centri e account demo su Neon se il DB è vuoto).
+   * `COOKIE_SECURE=true` e `AUTO_SEED_DEMO=true` (al primo avvio crea automaticamente le tabelle e popola centri e account demo su Neon se il DB è vuoto).
 
 ---
 

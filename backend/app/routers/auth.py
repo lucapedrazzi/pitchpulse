@@ -199,18 +199,7 @@ async def login_or_register_with_google(
     normalized_email = token_info["email"].strip().lower()
     user = db.query(User).filter(User.email == normalized_email).first()
 
-    if payload.mode == "login":
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Utente non esistente: nessun account associato a questa email Google. Registrati per creare il tuo profilo.",
-            )
-    else:
-        if user is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Esiste già un account associato a questa email Google. Usa la scheda Accedi.",
-            )
+    if user is None:
         raw_name = (token_info.get("name") or normalized_email.split("@")[0]).strip()
         full_name = raw_name[:120] if len(raw_name) >= 2 else "Utente Google"
         user = User(

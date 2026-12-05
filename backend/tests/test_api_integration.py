@@ -323,7 +323,7 @@ class ApiIntegrationTestCase(unittest.TestCase):
         self.assertGreaterEqual(data["unread_count"], 1)
         self.assertTrue(any(item["type"] == "MATCH_ROLE_ALERT" for item in data["items"]))
 
-    def test_google_auth_login_404_register_200_and_duplicate_register_409(self) -> None:
+    def test_google_auth_auto_registers_on_login_and_logs_in_existing_user(self) -> None:
         mock_token_info = {
             "email": "nuovo.google@test.it",
             "email_verified": "true",
@@ -343,34 +343,31 @@ class ApiIntegrationTestCase(unittest.TestCase):
                 new=AsyncMock(return_value=mock_token_info),
             ),
         ):
-            login_missing = self.client.post(
+            # Primo accesso con Google anche in modalità "login": crea l'account al volo e autentica
+            first_login = self.client.post(
                 "/api/auth/google",
                 json={"credential": fake_credential, "mode": "login"},
             )
-            self.assertEqual(login_missing.status_code, 404)
-            self.assertIn("Utente non esistente", login_missing.json()["detail"])
+            self.assertEqual(first_login.status_code, 200)
+            first_data = first_login.json()
+            self.assertTrue(first_data["access_token"])
+            self.assertEqual(first_data["user"]["email"], "nuovo.google@test.it")
+            self.assertEqual(first_data["user"]["role"], "PLAYER")
 
-            reg_ok = self.client.post(
+            # Accesso successivo con qualsiasi mode: riusa l'utente esistente senza errori 409
+            reg_existing = self.client.post(
                 "/api/auth/google",
                 json={"credential": fake_credential, "mode": "register"},
             )
-            self.assertEqual(reg_ok.status_code, 200)
-            reg_data = reg_ok.json()
-            self.assertTrue(reg_data["access_token"])
-            self.assertEqual(reg_data["user"]["email"], "nuovo.google@test.it")
-
-            reg_dup = self.client.post(
-                "/api/auth/google",
-                json={"credential": fake_credential, "mode": "register"},
-            )
-            self.assertEqual(reg_dup.status_code, 409)
+            self.assertEqual(reg_existing.status_code, 200)
+            self.assertEqual(reg_existing.json()["user"]["id"], first_data["user"]["id"])
 
             login_ok = self.client.post(
                 "/api/auth/google",
                 json={"credential": fake_credential, "mode": "login"},
             )
             self.assertEqual(login_ok.status_code, 200)
-            self.assertEqual(login_ok.json()["user"]["id"], reg_data["user"]["id"])
+            self.assertEqual(login_ok.json()["user"]["id"], first_data["user"]["id"])
 
             reg_admin = self.client.post(
                 "/api/auth/google",
