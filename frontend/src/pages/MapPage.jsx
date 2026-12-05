@@ -55,7 +55,7 @@ export default function MapPage() {
         </div>
       </div>
 
-      <div className="card" style={{ marginBottom: "1rem", display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "space-between" }}>
+      <div className="card map-filters-card">
         <div className="pill-row">
           {[
             { value: "", label: "Tutti i formati" },
@@ -74,6 +74,8 @@ export default function MapPage() {
             </button>
           ))}
         </div>
+
+        <div className="map-filters-divider" role="separator" aria-hidden="true" />
 
         <div className="pill-row">
           {[

@@ -34,6 +34,7 @@ function GoogleLogoSvg() {
  * - Altrimenti mostra il pulsante Google pronto all'uso con guida chiara alla configurazione.
  */
 export default function GoogleAuthButton({ mode = "login", disabled = false, onCredential }) {
+  const wrapperRef = useRef(null);
   const containerRef = useRef(null);
   const callbackRef = useRef(onCredential);
   callbackRef.current = onCredential;
@@ -74,7 +75,14 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
     setGsiFailed(false);
     setGsiReady(false);
     let fallbackTimer = null;
+    let resizeTimer = null;
     let resizeObserver = null;
+    let lastWidth = 0;
+
+    const getTargetWidth = () => {
+      const measured = wrapperRef.current?.getBoundingClientRect().width || 320;
+      return Math.max(200, Math.min(400, Math.floor(measured)));
+    };
 
     const getRenderedHeight = (container) => {
       if (!container) return 0;
@@ -92,6 +100,31 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
       setGsiFailed(height < 20);
     };
 
+    const renderGsiButton = () => {
+      if (!window.google?.accounts?.id || !containerRef.current) return;
+      const targetWidth = getTargetWidth();
+      lastWidth = targetWidth;
+      containerRef.current.innerHTML = "";
+      window.google.accounts.id.renderButton(containerRef.current, {
+        theme: "outline",
+        size: "large",
+        shape: "pill",
+        width: targetWidth,
+        locale: "it",
+        text: mode === "register" ? "signup_with" : "continue_with",
+      });
+    };
+
+    const handleResize = () => {
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        const nextWidth = getTargetWidth();
+        if (Math.abs(nextWidth - lastWidth) >= 8) {
+          renderGsiButton();
+        }
+      }, 150);
+    };
+
     const initGsi = () => {
       if (!window.google?.accounts?.id || !containerRef.current) return;
       window.google.accounts.id.initialize({
@@ -102,15 +135,7 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
           }
         },
       });
-      containerRef.current.innerHTML = "";
-      window.google.accounts.id.renderButton(containerRef.current, {
-        theme: "outline",
-        size: "large",
-        shape: "pill",
-        width: 360,
-        locale: "it",
-        text: mode === "register" ? "signup_with" : "continue_with",
-      });
+      renderGsiButton();
       setGsiReady(true);
 
       // Se Google risponde 403 sull'iframe /gsi/button (origine non autorizzata in Cloud Console),
@@ -123,6 +148,7 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
         });
         resizeObserver.observe(containerRef.current);
       }
+      window.addEventListener("resize", handleResize);
       fallbackTimer = window.setTimeout(verifyGsiRendered, 1200);
     };
 
@@ -134,7 +160,9 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
     if (window.google?.accounts?.id) {
       initGsi();
       return () => {
+        window.removeEventListener("resize", handleResize);
         if (fallbackTimer) window.clearTimeout(fallbackTimer);
+        if (resizeTimer) window.clearTimeout(resizeTimer);
         if (resizeObserver) resizeObserver.disconnect();
       };
     }
@@ -153,7 +181,9 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
     return () => {
       script.removeEventListener("load", initGsi);
       script.removeEventListener("error", onScriptError);
+      window.removeEventListener("resize", handleResize);
       if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      if (resizeTimer) window.clearTimeout(resizeTimer);
       if (resizeObserver) resizeObserver.disconnect();
     };
   }, [clientId, mode]);
@@ -180,7 +210,11 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
 
       {clientId && (
         <div
+          ref={wrapperRef}
           style={{
+            width: "100%",
+            maxWidth: "100%",
+            overflow: "hidden",
             display: gsiFailed ? "none" : "flex",
             flexDirection: "column",
             alignItems: "center",
@@ -189,7 +223,7 @@ export default function GoogleAuthButton({ mode = "login", disabled = false, onC
             pointerEvents: disabled ? "none" : "auto",
           }}
         >
-          <div ref={containerRef} />
+          <div ref={containerRef} style={{ maxWidth: "100%" }} />
           {!gsiReady && (
             <button type="button" className="btn btn-secondary" style={{ width: "100%" }} disabled>
               <GoogleLogoSvg />
