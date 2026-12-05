@@ -1,9 +1,9 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
@@ -21,6 +21,7 @@ from app.services.exceptions import DomainError
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 @asynccontextmanager
@@ -48,6 +49,10 @@ async def lifespan(app: FastAPI):
             conn.execute(
                 text("ALTER TYPE notification_type ADD VALUE IF NOT EXISTS 'SLOT_FREED'")
             )
+    if settings.auto_seed_demo:
+        from app.seed import run_seed
+
+        run_seed()
     yield
 
 
@@ -87,3 +92,30 @@ async def domain_error_handler(_request, exc: DomainError):
 def health_check():
     """Endpoint di controllo stato del servizio backend."""
     return {"status": "ok", "service": "pitchpulse-api"}
+
+
+if (FRONTEND_DIST_DIR / "index.html").is_file():
+    assets_dir = FRONTEND_DIST_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")
+
+    _dist_root = FRONTEND_DIST_DIR.resolve()
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend_spa(full_path: str):
+        """Serve la build React (single-origin HTTPS su Render) mantenendo i 404 API."""
+        if (
+            full_path == "api"
+            or full_path.startswith("api/")
+            or full_path == "uploads"
+            or full_path.startswith("uploads/")
+            or full_path == "ws"
+        ):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        if full_path:
+            candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+            if candidate.is_relative_to(_dist_root) and candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(FRONTEND_DIST_DIR / "index.html")

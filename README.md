@@ -178,6 +178,16 @@ cd backend
 pytest
 ```
 
+### 6. Deploy online gratuito (Render + Neon)
+PitchPulse include un `Dockerfile` multi-stage (Frontend React + Backend FastAPI sullo **stesso dominio HTTPS**, ideale per WebSocket e cookie `HttpOnly`) e un Blueprint `render.yaml`:
+1. **Database PostgreSQL su Neon (`neon.tech`)**: crea un progetto gratuito (es. regione EU Frankfurt) e copia la connection string PostgreSQL.
+2. **Hosting su Render (`render.com`)**: clicca **New + → Blueprint** e collega questo repository GitHub (verrà letto automaticamente `render.yaml`).
+3. **Variabili d'ambiente su Render**:
+   * `DATABASE_URL`: incolla la stringa copiata da Neon (`postgres://` o `postgresql://` vengono normalizzati automaticamente).
+   * `FRONTEND_ORIGIN`: URL pubblico assegnato da Render (es. `https://pitchpulse.onrender.com`).
+   * `GOOGLE_CLIENT_ID` *(opzionale)*: il tuo Client ID Google, aggiungendo l'URL `https://<tuo-servizio>.onrender.com` tra le *Origini JavaScript autorizzate* nella Google Cloud Console.
+   * `COOKIE_SECURE=true` e `AUTO_SEED_DEMO=true` sono già preconfigurati nel Blueprint (al primo avvio popola automaticamente centri e account demo su Neon se il DB è vuoto).
+
 ---
 
 ## d) Dichiarazione uso di AI

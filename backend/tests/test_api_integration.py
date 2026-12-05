@@ -872,6 +872,34 @@ class ApiIntegrationTestCase(unittest.TestCase):
             (start_utc + timedelta(hours=24)).strftime("%Y-%m-%dT%H:00"),
         )
 
+    def test_neon_database_url_normalization_and_spa_routing(self) -> None:
+        from app.config import Settings
+        from app.main import FRONTEND_DIST_DIR
+
+        self.assertEqual(
+            Settings.normalize_database_url("postgres://u:p@ep-test.neon.tech/db?sslmode=require"),
+            "postgresql+psycopg://u:p@ep-test.neon.tech/db?sslmode=require",
+        )
+        self.assertEqual(
+            Settings.normalize_database_url("postgresql://u:p@ep-test.neon.tech/db"),
+            "postgresql+psycopg://u:p@ep-test.neon.tech/db",
+        )
+        self.assertEqual(
+            Settings.normalize_database_url("sqlite:///:memory:"),
+            "sqlite:///:memory:",
+        )
+
+        # Le rotte API inesistenti devono sempre restituire 404 JSON, mai index.html
+        missing_api = self.client.get("/api/non-existent-route")
+        self.assertEqual(missing_api.status_code, 404)
+        self.assertEqual(missing_api.json().get("detail"), "Not Found")
+
+        # Se frontend/dist/index.html è presente, anche le route SPA rispondono 200 HTML
+        if (FRONTEND_DIST_DIR / "index.html").is_file():
+            spa_resp = self.client.get("/centers/1")
+            self.assertEqual(spa_resp.status_code, 200)
+            self.assertIn("text/html", spa_resp.headers.get("content-type", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
