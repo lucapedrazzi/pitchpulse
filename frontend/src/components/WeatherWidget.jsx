@@ -207,7 +207,9 @@ export function WeatherForecastCard({
   title,
   targetDate,
   weather,
+  rolling24h = false,
   selectedHour = null,
+  selectedTimeIso = null,
   onSelectCoveredAlternative = null,
   style,
 }) {
@@ -218,12 +220,14 @@ export function WeatherForecastCard({
   const temps = weather.hours.map((h) => Math.round(h.temperature_c) || 0);
   const minTemp = Math.min(...temps);
   const maxTemp = Math.max(...temps);
-  const repHour =
-    weather.hours.find((h) => {
-      const localH = resolveLocalHour(h);
-      return localH >= 12 && localH <= 15;
-    }) || weather.hours[0];
+  const repHour = rolling24h
+    ? weather.hours[0]
+    : weather.hours.find((h) => {
+        const localH = resolveLocalHour(h);
+        return localH >= 12 && localH <= 15;
+      }) || weather.hours[0];
   const repLocalHour = resolveLocalHour(repHour);
+  const repDateRef = repHour?.time_iso || targetDate;
 
   return (
     <div
@@ -234,7 +238,7 @@ export function WeatherForecastCard({
         <div>
           <div className="ios-weather-title">{title}</div>
           <div className="ios-weather-meta">
-            {targetDate} · {repHour.weather_label} · Min {minTemp}° / Max {maxTemp}°
+            {rolling24h ? "Prossime 24 ore" : targetDate} · {repHour.weather_label} · Min {minTemp}° / Max {maxTemp}°
           </div>
         </div>
 
@@ -245,22 +249,23 @@ export function WeatherForecastCard({
           <WeatherIcon
             code={repHour.weather_code}
             hour={repLocalHour}
-            targetDate={targetDate}
+            targetDate={repDateRef}
             size={52}
           />
         </div>
       </div>
 
       <div className="ios-weather-strip">
-        {weather.hours.map((h) => {
+        {weather.hours.map((h, idx) => {
           const localHour = resolveLocalHour(h);
-          const timeLabel = resolveTimeLabel(h);
-          const night = isNightHour(localHour, targetDate);
-          const active = selectedHour === h.hour;
+          const timeLabel = rolling24h && idx === 0 ? "Adesso" : resolveTimeLabel(h);
+          const dateRef = h.time_iso || targetDate;
+          const night = isNightHour(localHour, dateRef);
+          const active = selectedTimeIso ? h.time_iso === selectedTimeIso : selectedHour === h.hour;
           const temp = Math.round(h.temperature_c) || 0;
           return (
             <div
-              key={h.hour}
+              key={h.time_iso || `${idx}-${h.hour}`}
               className={`ios-weather-col ${night ? "night" : ""} ${active ? "active" : ""}`}
               title={`${h.weather_label} · Pioggia ${h.precipitation_probability}%`}
             >
@@ -268,7 +273,7 @@ export function WeatherForecastCard({
               <WeatherIcon
                 code={h.weather_code}
                 hour={localHour}
-                targetDate={targetDate}
+                targetDate={dateRef}
                 size={34}
               />
               <div

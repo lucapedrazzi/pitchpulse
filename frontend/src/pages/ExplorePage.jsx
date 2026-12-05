@@ -5,7 +5,7 @@ import { centersApi, weatherApi } from "../api/client.js";
 import { WeatherForecastCard } from "../components/WeatherWidget.jsx";
 import { useLive } from "../context/LiveContext.jsx";
 
-function getLocalDateIso(offsetDays = 1) {
+function getLocalDateIso(offsetDays = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
   const year = d.getFullYear();
@@ -49,7 +49,7 @@ export default function ExplorePage() {
   const navigate = useNavigate();
 
   const [centers, setCenters] = useState([]);
-  const [targetDate] = useState(() => getLocalDateIso(1));
+  const [targetDate] = useState(() => getLocalDateIso(0));
   const [weather, setWeather] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -77,7 +77,7 @@ export default function ExplorePage() {
       return;
     }
     try {
-      const data = await weatherApi.getForCenter(centers[0].id, targetDate);
+      const data = await weatherApi.getForCenter(centers[0].id, targetDate, { next24h: true });
       setWeather(data);
     } catch {
       setWeather(null);
@@ -223,11 +223,12 @@ export default function ExplorePage() {
         </div>
       )}
 
-      {/* Meteo Modena stile iOS/Android in fondo alla pagina */}
+      {/* Meteo Modena stile iOS/Android in fondo alla pagina (dalla ora corrente +24h) */}
       <WeatherForecastCard
         title="Meteo Modena"
         targetDate={targetDate}
         weather={weather}
+        rolling24h={true}
         style={{ marginTop: "1.5rem" }}
       />
     </div>

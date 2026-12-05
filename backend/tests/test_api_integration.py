@@ -832,6 +832,46 @@ class ApiIntegrationTestCase(unittest.TestCase):
         self.assertEqual(after_list.status_code, 200)
         self.assertEqual(after_list.json(), [])
 
+    def test_weather_next_24h_mode_returns_rolling_window(self) -> None:
+        from app.services import weather_service
+
+        weather_service._weather_cache.clear()
+        start_utc = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        day_start = start_utc.replace(hour=0)
+        all_times = [
+            (day_start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00")
+            for h in range(48)
+        ]
+
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "hourly": {
+                        "time": all_times,
+                        "temperature_2m": [12.0 + (i % 8) for i in range(48)],
+                        "precipitation_probability": [0] * 48,
+                        "weather_code": [0] * 48,
+                    }
+                }
+
+        with patch("app.services.weather_service.httpx.AsyncClient.get", new=AsyncMock(return_value=FakeResponse())):
+            resp = self.client.get(
+                f"/api/weather/center/{self.center_id}",
+                params={"next_24h": "true"},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["available"])
+        self.assertEqual(len(data["hours"]), 25)
+        self.assertEqual(data["hours"][0]["time_iso"], start_utc.strftime("%Y-%m-%dT%H:00"))
+        self.assertEqual(
+            data["hours"][-1]["time_iso"],
+            (start_utc + timedelta(hours=24)).strftime("%Y-%m-%dT%H:00"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

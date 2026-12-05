@@ -1,11 +1,11 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
 CACHE_TTL_SECONDS = 1800  # Cache di 30 minuti per evitare chiamate ripetute verso Open-Meteo
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
-# Chiave: (lat arrotondata, lon arrotondata, data ISO) -> (timestamp salvataggio, lista ore)
+# Chiave: (lat arrotondata, lon arrotondata, bucket cache) -> (timestamp salvataggio, lista ore)
 _weather_cache: dict[tuple[float, float, str], tuple[datetime, list[dict]]] = {}
 
 
@@ -34,15 +34,29 @@ async def fetch_hourly_weather(
     latitude: float,
     longitude: float,
     target_date: date,
+    next_24h: bool = False,
 ) -> tuple[bool, bool, list[dict]]:
     """
-    Recupera le previsioni orarie (09:00-22:00 UTC) da Open-Meteo API con cache TTL.
+    Recupera le previsioni orarie da Open-Meteo API con cache TTL.
 
-    Restituisce (available, from_cache, hours) gestendo eventuali errori esterni senza bloccare l'app.
+    - next_24h=True: finestra scorrevole di 24 ore dall'ora UTC corrente (stile meteo iOS).
+    - next_24h=False: fascia di gioco 09:00-22:00 UTC della data richiesta.
     """
-    date_str = target_date.isoformat()
-    cache_key = (round(latitude, 3), round(longitude, 3), date_str)
     now = datetime.now(timezone.utc)
+    if next_24h:
+        start_utc = now.replace(minute=0, second=0, microsecond=0)
+        end_utc = start_utc + timedelta(hours=24)
+        start_str = start_utc.date().isoformat()
+        end_str = end_utc.date().isoformat()
+        cache_bucket = f"next24h:{start_utc.strftime('%Y-%m-%dT%H')}"
+    else:
+        start_utc = None
+        end_utc = None
+        start_str = target_date.isoformat()
+        end_str = start_str
+        cache_bucket = start_str
+
+    cache_key = (round(latitude, 3), round(longitude, 3), cache_bucket)
 
     cached_entry = _weather_cache.get(cache_key)
     if cached_entry is not None:
@@ -54,8 +68,8 @@ async def fetch_hourly_weather(
         "latitude": latitude,
         "longitude": longitude,
         "hourly": "temperature_2m,precipitation_probability,weather_code",
-        "start_date": date_str,
-        "end_date": date_str,
+        "start_date": start_str,
+        "end_date": end_str,
         "timezone": "UTC",
     }
 
@@ -76,10 +90,18 @@ async def fetch_hourly_weather(
     hours: list[dict] = []
     for idx, time_iso in enumerate(times):
         try:
-            parsed_hour = datetime.fromisoformat(time_iso).hour
+            parsed_dt = datetime.fromisoformat(time_iso)
         except ValueError:
             continue
-        if not (9 <= parsed_hour <= 22):
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
+        else:
+            parsed_dt = parsed_dt.astimezone(timezone.utc)
+
+        if next_24h:
+            if not (start_utc <= parsed_dt <= end_utc):
+                continue
+        elif not (9 <= parsed_dt.hour <= 22):
             continue
 
         temp_c = float(temps[idx]) if idx < len(temps) and temps[idx] is not None else 0.0
@@ -88,7 +110,7 @@ async def fetch_hourly_weather(
 
         hours.append(
             {
-                "hour": parsed_hour,
+                "hour": parsed_dt.hour,
                 "time_iso": time_iso,
                 "temperature_c": temp_c,
                 "precipitation_probability": precip_prob,

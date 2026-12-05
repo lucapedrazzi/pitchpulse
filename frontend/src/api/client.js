@@ -234,8 +234,13 @@ export const ticketsApi = {
 };
 
 export const weatherApi = {
-  getForCenter: (centerId, targetDate) =>
-    apiFetch(`/api/weather/center/${centerId}${buildQuery({ target_date: targetDate })}`),
+  getForCenter: (centerId, targetDate, options = {}) =>
+    apiFetch(
+      `/api/weather/center/${centerId}${buildQuery({
+        target_date: targetDate,
+        next_24h: options.next24h ? "true" : undefined,
+      })}`
+    ),
 };
 
 export const notificationsApi = {

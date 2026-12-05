@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, selectinload
@@ -17,7 +17,13 @@ router = APIRouter(prefix="/api/weather", tags=["weather"])
 @router.get("/center/{center_id}", response_model=CenterWeatherOut)
 async def get_center_weather(
     center_id: int,
-    target_date: date = Query(..., description="Data previsione YYYY-MM-DD"),
+    target_date: date | None = Query(
+        default=None, description="Data previsione YYYY-MM-DD (default oggi)"
+    ),
+    next_24h: bool = Query(
+        default=False,
+        description="Se true, restituisce le previsioni dall'ora attuale fino a +24 ore",
+    ),
     current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ):
@@ -36,10 +42,12 @@ async def get_center_weather(
         if not is_staff:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Centro non trovato")
 
+    effective_date = target_date or datetime.now(timezone.utc).date()
     available, cached, hours = await fetch_hourly_weather(
         latitude=center.latitude,
         longitude=center.longitude,
-        target_date=target_date,
+        target_date=effective_date,
+        next_24h=next_24h,
     )
     has_rain_risk = any(h["rain_risk"] for h in hours)
 
@@ -83,7 +91,7 @@ async def get_center_weather(
     return CenterWeatherOut(
         center_id=center.id,
         center_name=center.name,
-        target_date=target_date,
+        target_date=effective_date,
         available=available,
         has_rain_risk=has_rain_risk,
         cached=cached,

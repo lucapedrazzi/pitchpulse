@@ -23,7 +23,7 @@ function canExtendSlot(cfg, slot) {
   );
 }
 
-function getLocalDateIso(offsetDays = 1) {
+function getLocalDateIso(offsetDays = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
   const year = d.getFullYear();
@@ -39,9 +39,8 @@ export default function CenterBookingPage() {
   const { user } = useAuth();
   const { lastEvent } = useLive();
 
-  const tomorrowIso = getLocalDateIso(1);
-  const afterTomorrowIso = getLocalDateIso(2);
-  const initialDate = searchParams.get("date") || tomorrowIso;
+  const todayIso = getLocalDateIso(0);
+  const initialDate = searchParams.get("date") || todayIso;
 
   const [center, setCenter] = useState(null);
   const [targetDate, setTargetDate] = useState(initialDate);
@@ -85,6 +84,8 @@ export default function CenterBookingPage() {
     }
   }, [user, centerId]);
 
+  const isToday = targetDate === todayIso;
+
   const loadCenterAndSchedule = useCallback(async () => {
     if (!centerId || !targetDate) return;
     setLoading(true);
@@ -93,7 +94,7 @@ export default function CenterBookingPage() {
       const [centerData, availData, weatherData] = await Promise.all([
         centersApi.getDetail(centerId),
         bookingsApi.getAvailability(centerId, targetDate),
-        weatherApi.getForCenter(centerId, targetDate).catch(() => null),
+        weatherApi.getForCenter(centerId, targetDate, { next24h: isToday }).catch(() => null),
       ]);
       setCenter(centerData);
       setAvailability(availData);
@@ -103,7 +104,7 @@ export default function CenterBookingPage() {
     } finally {
       setLoading(false);
     }
-  }, [centerId, targetDate]);
+  }, [centerId, targetDate, isToday]);
 
   useEffect(() => {
     setFormatFilter("");
@@ -131,7 +132,7 @@ export default function CenterBookingPage() {
   }, [lastEvent, loadCenterAndSchedule, loadAlerts]);
 
   const changeDate = (nextDate) => {
-    const clean = nextDate || tomorrowIso;
+    const clean = nextDate || todayIso;
     setTargetDate(clean);
     setSearchParams({ date: clean }, { replace: true });
   };
@@ -312,8 +313,15 @@ export default function CenterBookingPage() {
   const selectedHourWeather =
     selected && weather?.available
       ? weather.hours.find(
-          (h) => h.hour === parseUtcIso(selected.slot.start_time).getUTCHours()
-        ) || null
+          (h) =>
+            h.time_iso &&
+            parseUtcIso(h.time_iso).getTime() === parseUtcIso(selected.slot.start_time).getTime()
+        ) ||
+        (!isToday
+          ? weather.hours.find(
+              (h) => h.hour === parseUtcIso(selected.slot.start_time).getUTCHours()
+            ) || null
+          : null)
       : null;
 
   return (
@@ -433,23 +441,10 @@ export default function CenterBookingPage() {
                 }}
               >
                 <div className="pill-row">
-                  <button
-                    type="button"
-                    className={`pill-btn ${targetDate === tomorrowIso ? "active" : ""}`}
-                    onClick={() => changeDate(tomorrowIso)}
-                  >
-                    Domani
-                  </button>
-                  <button
-                    type="button"
-                    className={`pill-btn ${targetDate === afterTomorrowIso ? "active" : ""}`}
-                    onClick={() => changeDate(afterTomorrowIso)}
-                  >
-                    Dopodomani
-                  </button>
                   <input
                     type="date"
                     required
+                    aria-label="Data prenotazione"
                     className="form-control"
                     style={{ width: "auto" }}
                     value={targetDate}
@@ -879,12 +874,14 @@ export default function CenterBookingPage() {
               );
             })()}
 
-            {/* Meteo completo della giornata stile iOS/Android in basso */}
+            {/* Meteo completo stile iOS/Android in basso */}
             <WeatherForecastCard
               title={`Previsioni Meteo · ${center.name}`}
               targetDate={targetDate}
               weather={weather}
+              rolling24h={isToday}
               selectedHour={selectedHourWeather?.hour ?? null}
+              selectedTimeIso={selectedHourWeather?.time_iso ?? null}
               onSelectCoveredAlternative={(alt) =>
                 navigate(`/centers/${alt.center_id}?date=${targetDate}`)
               }
