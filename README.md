@@ -24,9 +24,9 @@ Nei centri sportivi cittadini convivono due criticità gestionali spesso scolleg
 | :---: | :---: |
 | ![Home PitchPulse](docs/screenshots/home.png) | ![Prenotazione Centro e Meteo](docs/screenshots/center-booking.png) |
 
-| Gestione "Le mie prenotazioni" |
-| :---: |
-| ![Le mie prenotazioni](docs/screenshots/my-bookings.png) |
+| Gestione "Le mie prenotazioni" | Profilo Giocatore & Preferenze |
+| :---: | :---: |
+| ![Le mie prenotazioni](docs/screenshots/my-bookings.png) | ![Profilo PitchPulse](docs/screenshots/profile.png) |
 
 ---
 
@@ -53,7 +53,7 @@ flowchart TB
     end
 
     subgraph External["API Esterne"]
-        Meteo["Open-Meteo API (Cache TTL 30m)"]
+        Meteo["Open-Meteo + Fallback MET Norway (Cache TTL 30m)"]
         TG["Telegram Bot API"]
         Google["Google Identity Services (OAuth 2.0) & Calendar"]
     end
@@ -75,9 +75,9 @@ flowchart TB
 
 ### Scelte Ingegneristiche & Trade-off
 
-* **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su **10 viste principali** (Home con hero panoramica, Mappa Modena, Prenotazione Centro, Le mie prenotazioni, Profilo (`/profile`), Manca il Decimo, Guasti, Gestore, Admin, Login/Registrazione) protetta da `ErrorBoundary.jsx`, con tema chiaro bianco/azzurro elettrico stile Playtomic, widget meteo orario giorno/notte (`WeatherWidget.jsx`), autenticazione Google (`GoogleAuthButton.jsx`), esportazione eventi su Google Calendar (`GoogleCalendarButton.jsx` + `src/utils/calendar.js`) e conversione centralizzata degli orari in fuso italiano `Europe/Rome` (`src/utils/datetime.js`) sopra API UTC.
+* **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su **10 viste principali** (Home con hero panoramica, Mappa Modena, Prenotazione Centro, Le mie prenotazioni, Profilo (`/profile`, con pulsante rosso `Esci` in fondo), Manca il Decimo, Guasti, Gestore, Admin, Login/Registrazione) protetta da `ErrorBoundary.jsx`, con navbar compatta (campanella notifiche e solo nome giocatore in alto a destra sulla stessa riga del brand, separati su mobile/tablet dai link delle pagine con una linea sottile), tema chiaro bianco/azzurro elettrico stile Playtomic, widget meteo orario giorno/notte (`WeatherWidget.jsx`), autenticazione Google (`GoogleAuthButton.jsx`), esportazione eventi su Google Calendar (`GoogleCalendarButton.jsx` + `src/utils/calendar.js`) e conversione centralizzata degli orari in fuso italiano `Europe/Rome` (`src/utils/datetime.js`) sopra API UTC.
 * **Backend**: **Python + FastAPI (ASGI) + SQLAlchemy 2.0 + Alembic + Pydantic v2**  
-  * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC). Architettura a **Service Layer** (`BookingService`, `CenterService` + `DomainError` handler globale) per mantenere router sottili e testabili.
+  * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo / MET Norway e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC). Architettura a **Service Layer** (`BookingService`, `CenterService` + `DomainError` handler globale) per mantenere router sottili e testabili.
   * **Sicurezza**: sessioni con **cookie `HttpOnly` (`SameSite=Lax`)** a doppio token (`Access` breve + `Refresh` con endpoint `/api/auth/session`, `/api/auth/refresh`, `/api/auth/logout`, zero token in `localStorage`), **rate limiting** sugli endpoint `/api/auth/*` (`429 Too Many Requests`), blocco auto-registrazione `PLATFORM_ADMIN` e verifica dei **magic bytes reali** (JPEG/PNG/WEBP) sugli upload foto guasti.
 * **Database**: **PostgreSQL 16** (via Docker)  
   * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* e *phantom read* tramite **transazioni ACID** e lock a livello di riga (`SELECT ... FOR UPDATE`).
@@ -89,7 +89,7 @@ flowchart TB
 * **RBAC a 3 ruoli**: `PLAYER`, `CENTER_MANAGER`, `PLATFORM_ADMIN` (approvazione affiliazione centri sulla mappa pubblica).
 * **Moduli integrati in autonomia ("Sporcarsi le mani")**:
   1. **WebSocket Hub & Waitlist Slot**: sincronizzazione live degli slot, campanella notifiche in-app e avvisi *"Avvisami se si libera"* sugli slot occupati (WebSocket + Telegram al rilascio).
-  2. **Open-Meteo API + Leaflet** per mappa centri su Modena e suggerimento automatico di campi coperti in caso di pioggia.
+  2. **Open-Meteo API + Fallback MET Norway (`api.met.no`) + Leaflet** per mappa centri su Modena e suggerimento automatico di campi coperti in caso di pioggia (anche in ambienti cloud con rate-limit su IP condivisi).
   3. **Upload Media + Campo `<svg>` + Telegram Bot API** per segnalazioni geolocalizzate sul terreno e propagazione automatica (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
   4. **Google Sign-In (OAuth 2.0 / GIS)** tramite `GET /api/auth/google/config` e `POST /api/auth/google` (accesso o auto-registrazione in un clic al primo login con Google, con blocco `403` su auto-registrazione `PLATFORM_ADMIN`) e componente `GoogleAuthButton.jsx`.
   5. **Durata Flessibile, Invito WhatsApp, Google Calendar & Profilo con Livello/Statistiche**: selezione durata (`1h` / `1h30` / `2h`), copia invito / condivisione WhatsApp (`MatchShareActions.jsx`), esportazione su Google Calendar (`GoogleCalendarButton.jsx`), pagina `/profile` con livello di gioco (`Principiante` / `Intermedio` / `Competitivo`) + statistiche (`GET /api/auth/me/stats`) e filtro per livello su *"Manca il Decimo"*.
