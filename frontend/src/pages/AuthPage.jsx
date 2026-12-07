@@ -24,13 +24,11 @@ export default function AuthPage() {
   const [notifyOpenMatches, setNotifyOpenMatches] = useState(true);
   const [telegramChatId, setTelegramChatId] = useState("");
   const [error, setError] = useState("");
-  const [switchHint, setSwitchHint] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
-    setSwitchHint("");
     setSubmitting(true);
     try {
       if (mode === "login") {
@@ -57,7 +55,6 @@ export default function AuthPage() {
 
   const quickLogin = async (demoEmail) => {
     setError("");
-    setSwitchHint("");
     setSubmitting(true);
     try {
       await login(demoEmail, "pitchpulse123");
@@ -71,7 +68,6 @@ export default function AuthPage() {
 
   const handleGoogleCredential = async (credential) => {
     setError("");
-    setSwitchHint("");
     setSubmitting(true);
     try {
       await loginWithGoogle({
@@ -84,13 +80,7 @@ export default function AuthPage() {
       });
       navigate("/");
     } catch (err) {
-      const msg = err.message || "";
-      setError(msg);
-      if (mode === "login" && msg.toLowerCase().includes("non esistente")) {
-        setSwitchHint("register");
-      } else if (mode === "register" && msg.toLowerCase().includes("esiste già")) {
-        setSwitchHint("login");
-      }
+      setError(err.message || "");
     } finally {
       setSubmitting(false);
     }
@@ -106,7 +96,6 @@ export default function AuthPage() {
             onClick={() => {
               setMode("login");
               setError("");
-              setSwitchHint("");
             }}
           >
             Accedi
@@ -117,52 +106,13 @@ export default function AuthPage() {
             onClick={() => {
               setMode("register");
               setError("");
-              setSwitchHint("");
             }}
           >
             Registrati
           </button>
         </div>
 
-        {error && (
-          <div
-            className="alert alert-error"
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "flex-start",
-              gap: "0.55rem",
-            }}
-          >
-            <span>{error}</span>
-            {switchHint === "register" && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setMode("register");
-                  setError("");
-                  setSwitchHint("");
-                }}
-              >
-                Registrati ora &rarr;
-              </button>
-            )}
-            {switchHint === "login" && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setMode("login");
-                  setError("");
-                  setSwitchHint("");
-                }}
-              >
-                Vai ad Accedi &rarr;
-              </button>
-            )}
-          </div>
-        )}
+        {error && <div className="alert alert-error">{error}</div>}
 
         <form onSubmit={handleSubmit}>
           {mode === "register" && (

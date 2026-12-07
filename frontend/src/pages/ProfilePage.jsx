@@ -61,12 +61,7 @@ export default function ProfilePage() {
   const [message, setMessage] = useState({ type: "", text: "" });
 
   useEffect(() => {
-    const handleLogout = async () => {
-    await logout();
-    navigate("/");
-  };
-
-  if (!user) {
+    if (!user) {
       setStats(null);
       return;
     }

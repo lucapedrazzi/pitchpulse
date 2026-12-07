@@ -188,7 +188,7 @@ pytest
 ### 6. Replicare il deploy online gratuito (Render + Neon)
 Oltre all'esecuzione in locale e all'istanza già online su `https://pitchpulse-20jy.onrender.com`, PitchPulse include un `Dockerfile` multi-stage (Frontend React + Backend FastAPI sullo **stesso dominio HTTPS**, ideale per WebSocket e cookie `HttpOnly`) e un Blueprint `render.yaml` per pubblicarne una copia personale:
 
-1. **Database PostgreSQL su Neon (`neon.tech`)**: crea un progetto gratuito (es. regione `aws-eu-central-1` / Frankfurt, configurazione branch in `neon.ts`) e copia la connection string PostgreSQL del ramo `production`.
+1. **Database PostgreSQL su Neon (`neon.tech`)**: crea un progetto gratuito (es. regione `aws-eu-central-1` / Frankfurt) e copia la connection string PostgreSQL del ramo `production`.
 2. **Hosting su Render (`render.com`)**: crea un **Web Service** collegando questo repository GitHub con **Language: `Docker`** (`Dockerfile Path: ./Dockerfile`), oppure usa **New + → Blueprint** (`render.yaml`).
 3. **Variabili d'ambiente su Render**:
    * `DATABASE_URL`: incolla la stringa copiata da Neon (`postgres://` o `postgresql://` vengono normalizzati automaticamente in `postgresql+psycopg://`).
