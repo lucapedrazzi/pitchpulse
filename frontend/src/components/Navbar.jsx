@@ -1,12 +1,11 @@
 import { useState } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink } from "react-router-dom";
 import {
   Bell,
   Building2,
   CalendarCheck,
   ClipboardList,
   LogIn,
-  LogOut,
   Map as MapIcon,
   ShieldCheck,
   User as UserIcon,
@@ -17,26 +16,13 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { useLive } from "../context/LiveContext.jsx";
 import { formatDateTimeRome } from "../utils/datetime.js";
 
-const ROLE_LABELS = {
-  PLAYER: "Giocatore",
-  CENTER_MANAGER: "Gestore Centro",
-  PLATFORM_ADMIN: "Admin Rete",
-};
-
 export default function Navbar() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const { wsStatus, notifications, unreadCount, markRead, markAllRead } = useLive();
   const [openBell, setOpenBell] = useState(false);
-  const navigate = useNavigate();
 
   const isManager = user && (user.role === "CENTER_MANAGER" || user.role === "PLATFORM_ADMIN");
   const isAdmin = user && user.role === "PLATFORM_ADMIN";
-
-  const handleLogout = async () => {
-    setOpenBell(false);
-    await logout();
-    navigate("/");
-  };
 
   return (
     <header className="navbar">
@@ -158,14 +144,8 @@ export default function Navbar() {
               title={`Personalizza profilo (${user.email})`}
             >
               <UserIcon size={14} />
-              <span>
-                {user.full_name.split(" ")[0]} · {ROLE_LABELS[user.role] || user.role}
-              </span>
+              <span>{user.full_name.split(" ")[0]}</span>
             </NavLink>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
-              <LogOut size={15} />
-              Esci
-            </button>
           </>
         ) : (
           <NavLink to="/auth" className="btn btn-primary btn-sm">

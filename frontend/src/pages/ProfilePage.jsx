@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Award, Calendar, Clock, MapPin, Save, User } from "lucide-react";
+import { Award, Calendar, Clock, LogOut, MapPin, Save, User } from "lucide-react";
 import { authApi } from "../api/client.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
@@ -44,7 +44,7 @@ function getInitials(name = "") {
 }
 
 export default function ProfilePage() {
-  const { user, refreshUser } = useAuth();
+  const { user, refreshUser, logout } = useAuth();
   const navigate = useNavigate();
 
   const [fullName, setFullName] = useState("");
@@ -61,7 +61,12 @@ export default function ProfilePage() {
   const [message, setMessage] = useState({ type: "", text: "" });
 
   useEffect(() => {
-    if (!user) {
+    const handleLogout = async () => {
+    await logout();
+    navigate("/");
+  };
+
+  if (!user) {
       setStats(null);
       return;
     }
@@ -103,6 +108,11 @@ export default function ProfilePage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    navigate("/");
   };
 
   if (!user) {
@@ -350,6 +360,19 @@ export default function ProfilePage() {
           {saving ? "Salvataggio..." : "Salva Profilo"}
         </button>
       </form>
+
+      {/* Uscita account */}
+      <div style={{ marginTop: "1.25rem" }}>
+        <button
+          type="button"
+          className="btn btn-logout-red btn-lg"
+          style={{ width: "100%" }}
+          onClick={handleLogout}
+        >
+          <LogOut size={18} />
+          Esci
+        </button>
+      </div>
     </div>
   );
 }
