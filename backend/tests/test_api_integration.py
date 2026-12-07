@@ -869,6 +869,51 @@ class ApiIntegrationTestCase(unittest.TestCase):
             (start_utc + timedelta(hours=24)).strftime("%Y-%m-%dT%H:00"),
         )
 
+        # Verifica fallback automatico su MET Norway se Open-Meteo risponde 429 (es. IP cloud condivisi)
+        weather_service._weather_cache.clear()
+
+        class RateLimitedResponse:
+            status_code = 429
+
+        class MetNoResponse:
+            status_code = 200
+
+            def json(self):
+                return {
+                    "properties": {
+                        "timeseries": [
+                            {
+                                "time": (start_utc + timedelta(hours=h)).strftime("%Y-%m-%dT%H:00:00Z"),
+                                "data": {
+                                    "instant": {"details": {"air_temperature": 5.5 + (h % 4)}},
+                                    "next_1_hours": {
+                                        "summary": {"symbol_code": "rain" if h == 2 else "fair_day"},
+                                        "details": {"precipitation_amount": 1.2 if h == 2 else 0.0},
+                                    },
+                                },
+                            }
+                            for h in range(6)
+                        ]
+                    }
+                }
+
+        async def mock_get(_self, url, **_kwargs):
+            if "open-meteo" in url:
+                return RateLimitedResponse()
+            return MetNoResponse()
+
+        with patch("app.services.weather_service.httpx.AsyncClient.get", new=mock_get):
+            fb_resp = self.client.get(
+                f"/api/weather/center/{self.center_id}",
+                params={"next_24h": "true"},
+            )
+
+        self.assertEqual(fb_resp.status_code, 200)
+        fb_data = fb_resp.json()
+        self.assertTrue(fb_data["available"])
+        self.assertEqual(len(fb_data["hours"]), 6)
+        self.assertTrue(fb_data["has_rain_risk"])
+
     def test_neon_database_url_normalization_and_spa_routing(self) -> None:
         from app.config import Settings
         from app.main import FRONTEND_DIST_DIR
