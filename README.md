@@ -116,7 +116,14 @@ erDiagram
 
 ## c) Istruzioni di installazione, avvio e test
 
-### Prerequisiti
+> **Versione online già attiva (senza installazione):**  
+> Se vuoi provare subito **PitchPulse** senza installare nulla in locale, puoi accedere direttamente all'istanza pubblicata su **Render + Neon**:  
+> 👉 **[https://pitchpulse-20jy.onrender.com](https://pitchpulse-20jy.onrender.com)**  
+> *(Nota: sul piano gratuito di Render il servizio va in stand-by dopo alcuni minuti di inattività, quindi il primo caricamento può richiedere ~30–50 secondi. Sul sito online sono già disponibili i dati demo su Modena, l'accesso con Google in un clic e gli account rapidi della sezione 4).*
+
+In alternativa, se vuoi installare ed eseguire l'applicazione **in locale** (o replicarla su una tua istanza), segui i passaggi seguenti.
+
+### Prerequisiti (per esecuzione in locale)
 * **Docker Desktop** (per PostgreSQL e Adminer)
 * **Python 3.12+**
 * **Node.js 20+**
@@ -178,8 +185,8 @@ cd backend
 pytest
 ```
 
-### 6. Deploy online gratuito (Render + Neon)
-PitchPulse include un `Dockerfile` multi-stage (Frontend React + Backend FastAPI sullo **stesso dominio HTTPS**, ideale per WebSocket e cookie `HttpOnly`) e un Blueprint `render.yaml`. Istanza live: `https://pitchpulse-20jy.onrender.com`.
+### 6. Replicare il deploy online gratuito (Render + Neon)
+Oltre all'esecuzione in locale e all'istanza già online su `https://pitchpulse-20jy.onrender.com`, PitchPulse include un `Dockerfile` multi-stage (Frontend React + Backend FastAPI sullo **stesso dominio HTTPS**, ideale per WebSocket e cookie `HttpOnly`) e un Blueprint `render.yaml` per pubblicarne una copia personale:
 
 1. **Database PostgreSQL su Neon (`neon.tech`)**: crea un progetto gratuito (es. regione `aws-eu-central-1` / Frankfurt, configurazione branch in `neon.ts`) e copia la connection string PostgreSQL del ramo `production`.
 2. **Hosting su Render (`render.com`)**: crea un **Web Service** collegando questo repository GitHub con **Language: `Docker`** (`Dockerfile Path: ./Dockerfile`), oppure usa **New + → Blueprint** (`render.yaml`).
