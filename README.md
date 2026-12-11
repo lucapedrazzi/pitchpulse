@@ -9,12 +9,15 @@
 
 ## a) Obiettivo e problema risolto
 
-Nei centri sportivi cittadini convivono due criticità gestionali spesso scollegate:
+**PitchPulse** è una piattaforma web real-time per la prenotazione e la gestione integrata di campi da calcio modulari (`5`, `7`, `9`, `11`) nell'area di **Modena**, pensata per giocatori, gestori di centri sportivi e amministratori della rete.
 
-1. **Prenotazioni di campi modulari su richiesta**: un campo regolamentare a 11 può essere fisicamente diviso in più configurazioni (es. `2 campi a 7`, `2 campi a 9`, `3 campi a 5`), ma solo previa verifica di disponibilità dell'impianto (porte mobili, reti divisorie, personale). La gestione manuale genera sovrapposizioni (*overbooking*) e rende difficile trovare gli ultimi giocatori mancanti (soprattutto ruoli chiave come il portiere).
-2. **Manutenzione disaccoppiata dal calendario**: i guasti (torri faro fulminate, danni al sintetico, reti rotte) vengono segnalati informalmente senza impatto automatico sugli slot prenotabili.
+L'applicazione affronta due criticità ricorrenti nei centri sportivi cittadini: le sovrapposizioni (*overbooking*) dovute alla suddivisione manuale di un campo a 11 in sottocampi più piccoli, e la gestione informale dei guasti che resta scollegata dal calendario degli orari prenotabili.
 
-**PitchPulse** mette in rete i centri sportivi convenzionati di **Modena** su una mappa cittadina, gestisce le richieste di divisione campo tramite un modello a intervalli spaziali `[0..100]`, integra una bacheca *"Manca il Decimo"* guidata dal **Design Pattern Observer** e collega i ticket di guasto (con pin su mappa `<svg>` e foto) all'agibilità effettiva degli slot.
+Con PitchPulse gli utenti possono:
+* **Cercare e prenotare campi**: esplorare i centri approvati sulla mappa di Modena, filtrare per formato e copertura, consultare il meteo orario con suggerimento automatico di campi coperti in caso di pioggia, scegliere durate flessibili (`1h`, `1h30`, `2h`), attivare avvisi *"Avvisami se si libera"*, condividere l'invito su WhatsApp ed esportare la partita su Google Calendar.
+* **Gestire campi modulari senza overbooking**: prenotare un campo a 11 intero oppure richiedere una configurazione divisa (`2×7`, `2×9`, `3×5`) modellata su intervalli spaziali `[0..100]`, con approvazione del gestore e controlli transazionali anti-conflitto.
+* **Completare le squadre (*"Manca il Decimo"*)**: pubblicare o cercare partite aperte filtrabili per formato, centro, ruolo e livello di gioco, notificando in tempo reale i giocatori compatibili in città.
+* **Segnalare e gestire i guasti**: posizionare un pin geolocalizzato sulla mappa `<svg>` del campo allegando una foto e propagando automaticamente eventuali blocchi sugli slot interessati (serali, di settore o totali).
 
 ---
 
@@ -73,26 +76,36 @@ flowchart TB
     Engine -->|"Async httpx"| Meteo
 ```
 
-### Scelte Ingegneristiche & Trade-off
+### Stack Tecnologico e Scelte Architetturali
 
-* **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su **10 viste principali** (Home con hero panoramica, Mappa Modena, Prenotazione Centro, Le mie prenotazioni, Profilo (`/profile`, con pulsante rosso `Esci` in fondo), Manca il Decimo, Guasti, Gestore, Admin, Login/Registrazione) protetta da `ErrorBoundary.jsx`, con navbar compatta (campanella notifiche e solo nome giocatore in alto a destra sulla stessa riga del brand, separati su mobile/tablet dai link delle pagine con una linea sottile), tema chiaro bianco/azzurro elettrico, widget meteo orario giorno/notte (`WeatherWidget.jsx`), autenticazione Google (`GoogleAuthButton.jsx`), esportazione eventi su Google Calendar (`GoogleCalendarButton.jsx` + `src/utils/calendar.js`) e conversione centralizzata degli orari in fuso italiano `Europe/Rome` (`src/utils/datetime.js`) sopra API UTC.
-* **Backend**: **Python + FastAPI (ASGI) + SQLAlchemy 2.0 + Alembic + Pydantic v2**  
-  * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo / MET Norway e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC). Architettura a **Service Layer** (`BookingService`, `CenterService` + `DomainError` handler globale) per mantenere router sottili e testabili.
-  * **Sicurezza**: sessioni con **cookie `HttpOnly` (`SameSite=Lax`)** a doppio token (`Access` breve + `Refresh` con endpoint `/api/auth/session`, `/api/auth/refresh`, `/api/auth/logout`, zero token in `localStorage`), **rate limiting** sugli endpoint `/api/auth/*` (`429 Too Many Requests`), blocco auto-registrazione `PLATFORM_ADMIN`, **HTTP security headers** (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) e verifica dei **magic bytes reali** (JPEG/PNG/WEBP) sugli upload foto guasti.
-* **Database**: **PostgreSQL 16** (Docker in locale, **Neon Serverless** in produzione)  
-  * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* e *phantom read* tramite **transazioni ACID** e lock a livello di riga (`SELECT ... FOR UPDATE`).
-* **Design Pattern Applicati (Architettura Pulita & Estendibile)**:
-  1. **Observer** (`backend/app/services/match_observer.py`): `MatchEventPublisher` (*Subject*) disaccoppia i router delle prenotazioni dai canali di notifica emettendo `LobbyOpenedEvent` verso `RoleMatchNotificationObserver` e `LobbyBroadcastObserver`; `SlotEventPublisher` emette `SlotFreedEvent` verso `SlotFreedNotificationObserver` per la funzione *"Avvisami se si libera"* (`POST /api/bookings/alerts`).
-  2. **Strategy** (`backend/app/services/ticket_strategies.py`): `TicketImpactStrategy` elimina la duplicazione nella valutazione dei guasti (`LowImpactStrategy`, `NightBlockStrategy`, `SectorBlockStrategy`, `TotalBlockStrategy`) tra motore di disponibilità e propagazione ticket.
-  3. **Factory** (`backend/app/services/pitch_factory.py`): `PitchLayoutFactory` genera automaticamente le `PitchConfig` coerenti sui sotto-intervalli `[0..100]` (`FULL_11`, `SPLIT_2X7`, `SPLIT_2X9`, `SPLIT_3X5`) tramite `POST /api/centers/pitches/{id}/apply-preset`.
-  4. **Channel Strategy** (`backend/app/services/notifier.py`): `NotificationDispatcher` orchestra l'invio disaccoppiato attraverso implementazioni di `NotificationChannel` (`WebSocketChannel` e `TelegramChannel`).
-* **RBAC a 3 ruoli**: `PLAYER`, `CENTER_MANAGER`, `PLATFORM_ADMIN` (approvazione affiliazione centri sulla mappa pubblica).
-* **Moduli integrati in autonomia ("Sporcarsi le mani")**:
-  1. **WebSocket Hub & Waitlist Slot**: sincronizzazione live degli slot, campanella notifiche in-app e avvisi *"Avvisami se si libera"* sugli slot occupati (WebSocket + Telegram al rilascio).
-  2. **Open-Meteo API + Fallback MET Norway (`api.met.no`) + Leaflet** per mappa centri su Modena e suggerimento automatico di campi coperti in caso di pioggia (anche in ambienti cloud con rate-limit su IP condivisi).
-  3. **Upload Media + Campo `<svg>` + Telegram Bot API** per segnalazioni geolocalizzate sul terreno e propagazione automatica (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
-  4. **Google Sign-In (OAuth 2.0 / GIS)** tramite `GET /api/auth/google/config` e `POST /api/auth/google` (accesso o auto-registrazione in un clic al primo login con Google, con blocco `403` su auto-registrazione `PLATFORM_ADMIN`) e componente `GoogleAuthButton.jsx`.
-  5. **Durata Flessibile, Invito WhatsApp, Google Calendar & Profilo con Livello/Statistiche**: selezione durata (`1h` / `1h30` / `2h`), copia invito / condivisione WhatsApp (`MatchShareActions.jsx`), esportazione su Google Calendar (`GoogleCalendarButton.jsx`), pagina `/profile` con livello di gioco (`Principiante` / `Intermedio` / `Competitivo`) + statistiche (`GET /api/auth/me/stats`) e filtro per livello su *"Manca il Decimo"*.
+* **Frontend (SPA)**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — Single Page Application organizzata su **10 viste principali** (`Home`, `Mappa`, `Prenotazione Centro`, `Le mie prenotazioni`, `Profilo`, `Manca il Decimo`, `Guasti`, `Gestore`, `Admin`, `Login/Registrazione`) protetta da `ErrorBoundary.jsx`, con layout responsive bianco/azzurro elettrico e conversione centralizzata UTC → `Europe/Rome` (`src/utils/datetime.js`).
+* **Backend (ASGI)**: **Python 3.12+ + FastAPI + SQLAlchemy 2.0 + Alembic + Pydantic v2**  
+  * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso API esterne e validazione automatica dei payload con Pydantic v2 (stripping degli spazi e serializzazione UTC esplicita) e documentazione **OpenAPI** integrata.
+  * *Service Layer*: logica applicativa incapsulata in `BookingService` e `CenterService` con eccezioni di dominio (`DomainError` tradotte globalmente in `main.py`) per mantenere router sottili e testabili. Schema DB versionato con **Alembic** (`0001_initial_schema`, `0002_skill_level_and_slot_alerts`).
+* **Database (RDBMS)**: **PostgreSQL 16** (Docker Compose in locale, **Neon Serverless** in produzione)  
+  * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* e *phantom read* tramite **transazioni ACID** e lock pessimistici (`SELECT ... FOR UPDATE`).
+* **Deploy & CI/CD**: `Dockerfile` multi-stage che serve frontend e backend sullo stesso origin HTTPS su **Render** (ideale per cookie `HttpOnly` e WebSocket senza problemi cross-origin) e pipeline **GitHub Actions** (`.github/workflows/ci.yml`).
+
+### Funzionalità e Integrazioni di Sistema
+
+* **Motore Anti-Conflitto `[0..100]` e Waitlist**: controllo congiunto di sovrapposizioni temporali e spaziali sullo stesso `PhysicalPitch`, supporto alle durate flessibili (`1h`, `1h30`, `2h`), coda di approvazione divisioni per il gestore e lista d'attesa *"Avvisami se si libera"* (`POST /api/bookings/alerts`).
+* **Real-Time & Notifiche**: hub **WebSocket** (`/ws`) per aggiornamenti live di calendario, bacheca e campanella notifiche in-app, affiancato dal recapito asincrono opzionale tramite **Telegram Bot API**.
+* **Mappa Cittadina e Meteo Resiliente**: mappa interattiva **Leaflet + OpenStreetMap** su Modena e widget previsioni orarie (`WeatherWidget.jsx`) alimentato da **Open-Meteo API** con fallback automatico su **MET Norway** (`api.met.no`, cache TTL 30 minuti) e suggerimento di campi coperti in caso di rischio pioggia.
+* **Manutenzione Geolocalizzata**: segnalazione guasti su mappa `<svg>` interattiva (`(coord_x, coord_y)`) con allegato fotografico (`/uploads`) e ricalcolo automatico dell'agibilità degli slot (`LOW`, `NIGHT_BLOCK`, `SECTOR_BLOCK`, `TOTAL_BLOCK`).
+* **Account, Profilo & Condivisione**: **Google Sign-In** (OAuth 2.0 / GIS via `GET /api/auth/google/config` e `POST /api/auth/google`), esportazione partite su **Google Calendar** (`GoogleCalendarButton.jsx`), invito rapido / WhatsApp (`MatchShareActions.jsx`) e pagina `/profile` con ruolo preferito, livello di gioco (`Principiante` / `Intermedio` / `Competitivo`) e statistiche (`GET /api/auth/me/stats`).
+
+### Design Pattern Applicati
+
+1. **Observer** (`backend/app/services/match_observer.py`): `MatchEventPublisher` (*Subject*) emette `LobbyOpenedEvent` verso `RoleMatchNotificationObserver` e `LobbyBroadcastObserver`; `SlotEventPublisher` emette `SlotFreedEvent` verso `SlotFreedNotificationObserver` per notificare gli utenti in lista d'attesa quando uno slot torna libero.
+2. **Strategy** (`backend/app/services/ticket_strategies.py`): `TicketImpactStrategy` incapsula la valutazione dei guasti (`LowImpactStrategy`, `NightBlockStrategy`, `SectorBlockStrategy`, `TotalBlockStrategy`) evitando duplicazioni tra motore di disponibilità e propagazione ticket.
+3. **Factory** (`backend/app/services/pitch_factory.py`): `PitchLayoutFactory` genera automaticamente configurazioni modulari coerenti sui sotto-intervalli `[0..100]` (`FULL_11`, `SPLIT_2X7`, `SPLIT_2X9`, `SPLIT_3X5`) tramite `POST /api/centers/pitches/{id}/apply-preset`.
+4. **Channel Strategy** (`backend/app/services/notifier.py`): `NotificationDispatcher` orchestra l'invio disaccoppiato attraverso implementazioni di `NotificationChannel` (`WebSocketChannel` e `TelegramChannel`).
+
+### Sicurezza e Controllo Accessi (RBAC)
+
+* **RBAC a 3 ruoli**: `PLAYER`, `CENTER_MANAGER` e `PLATFORM_ADMIN`, con isolamento dei centri `PENDING`/`SUSPENDED` sulle rotte pubbliche e blocco `403` sull'auto-registrazione come `PLATFORM_ADMIN`.
+* **Autenticazione e Sessioni**: hashing password con `bcrypt`, doppio **JWT HS256** (`Access` breve + `Refresh`) salvati in **cookie `HttpOnly`** con `SameSite=Lax` (`Secure` su HTTPS, endpoint `/api/auth/session`, `/api/auth/refresh`, `/api/auth/logout`, zero token in `localStorage`) e verifica server-side dei token Google ID.
+* **Hardening API e Upload**: *rate limiting* sliding-window (`429 Too Many Requests`) sugli endpoint `/api/auth/*`, HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`), validazione dei **magic bytes reali** (JPEG/PNG/WEBP, max 5 MB) sugli upload e protezione da *path traversal*.
 
 ### Schema Relazionale (ER)
 
