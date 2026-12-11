@@ -781,6 +781,58 @@ class ApiIntegrationTestCase(unittest.TestCase):
         self.assertEqual(created.status_code, 201)
         booking_id = created.json()["id"]
 
+        # Centro non approvato (PENDING) -> POST /api/bookings/alerts restituisce 404
+        pending_db = self.SessionTesting()
+        try:
+            pending_center = Center(
+                manager_id=self.manager_id,
+                name="Centro Pendente",
+                city="Modena",
+                address="Via Emilia Est 1",
+                latitude=44.64,
+                longitude=10.95,
+                partnership_status=PartnershipStatus.PENDING,
+            )
+            pending_db.add(pending_center)
+            pending_db.flush()
+            pending_pitch = PhysicalPitch(
+                center_id=pending_center.id,
+                name="Campo Pendente",
+                surface_type=SurfaceType.SYNTHETIC,
+                is_covered=False,
+                has_lighting=True,
+                status=PitchStatus.ACTIVE,
+            )
+            pending_db.add(pending_pitch)
+            pending_db.flush()
+            pending_cfg = PitchConfig(
+                physical_pitch_id=pending_pitch.id,
+                label="Campo Pendente 5",
+                format=5,
+                split_group=SplitGroup.SINGLE_5,
+                zone_start=0,
+                zone_end=100,
+                requires_approval=False,
+                price_per_hour=50.0,
+                is_active=True,
+            )
+            pending_db.add(pending_cfg)
+            pending_db.commit()
+            pending_cfg_id = pending_cfg.id
+        finally:
+            pending_db.close()
+
+        pending_alert = self.client.post(
+            "/api/bookings/alerts",
+            headers=other_headers,
+            json={
+                "pitch_config_id": pending_cfg_id,
+                "start_time": start_iso,
+                "end_time": end_iso,
+            },
+        )
+        self.assertEqual(pending_alert.status_code, 404)
+
         # Slot già libero -> 409 Conflict
         free_alert = self.client.post(
             "/api/bookings/alerts",

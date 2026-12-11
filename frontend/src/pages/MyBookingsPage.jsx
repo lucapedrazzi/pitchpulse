@@ -300,7 +300,8 @@ export default function MyBookingsPage() {
                 const canModify =
                   isOrganizer &&
                   b.status !== "CANCELLED" &&
-                  b.status !== "REJECTED";
+                  b.status !== "REJECTED" &&
+                  b.status !== "MAINT_BLOCKED";
                 const canLeave = !isOrganizer && b.status === "CONFIRMED";
                 const isBusy = busyId === b.id;
 

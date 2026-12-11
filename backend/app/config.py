@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+psycopg://pitchpulse_user:pitchpulse_secret@localhost:5432/pitchpulse"
     )
-    jwt_secret: str = "dev-secret-change-me"
+    jwt_secret: str = "dev-secret-change-me-in-production-32b"
     telegram_bot_token: str = ""
     google_client_id: str = ""
     frontend_origin: str = "http://localhost:5173"

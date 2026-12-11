@@ -150,6 +150,7 @@ export default function CenterBookingPage() {
 
   const handleSelectSlot = (cfg, slot) => {
     if (slot.status !== "AVAILABLE") return;
+    if (parseUtcIso(slot.end_time).getTime() <= Date.now()) return;
     setWatchedSlot(null);
     setSelected({ cfg, slot });
     setDurationMinutes(60);
@@ -165,6 +166,7 @@ export default function CenterBookingPage() {
 
   const handleSelectOccupiedSlot = (cfg, slot) => {
     if (slot.status !== "UNAVAILABLE") return;
+    if (parseUtcIso(slot.end_time).getTime() <= Date.now()) return;
     setSelected(null);
     setWatchedSlot({ cfg, slot });
     setBookingError("");
@@ -531,6 +533,7 @@ export default function CenterBookingPage() {
                       <div className="slot-grid">
                         {cfg.slots.map((slot) => {
                           const hourLabel = formatTimeRome(slot.start_time);
+                          const isPast = parseUtcIso(slot.end_time).getTime() <= Date.now();
                           const isSelected =
                             selected &&
                             selected.cfg.pitch_config_id === cfg.pitch_config_id &&
@@ -544,19 +547,22 @@ export default function CenterBookingPage() {
                           const activeAlert =
                             slot.status === "UNAVAILABLE" ? findSlotAlert(cfg, slot) : null;
 
-                          const cssClass = isSelected
-                            ? "selected"
-                            : isCoveredBySpan
-                              ? "selected-span"
-                              : slot.status === "AVAILABLE"
-                                ? "available"
-                                : slot.status === "PENDING_APPROVAL"
-                                  ? "pending"
-                                  : activeAlert
-                                    ? "watched"
-                                    : "unavailable";
+                          const cssClass = isPast
+                            ? "past"
+                            : isSelected
+                              ? "selected"
+                              : isCoveredBySpan
+                                ? "selected-span"
+                                : slot.status === "AVAILABLE"
+                                  ? "available"
+                                  : slot.status === "PENDING_APPROVAL"
+                                    ? "pending"
+                                    : activeAlert
+                                      ? "watched"
+                                      : "unavailable";
 
                           const handleSlotClick = () => {
+                            if (isPast) return;
                             if (slot.status === "AVAILABLE") {
                               handleSelectSlot(cfg, slot);
                             } else if (slot.status === "UNAVAILABLE") {
@@ -570,11 +576,13 @@ export default function CenterBookingPage() {
                               type="button"
                               className={`slot-btn ${cssClass}`}
                               title={
-                                slot.status === "UNAVAILABLE"
-                                  ? `${slot.reason || "Slot occupato"} — Clicca per attivare "Avvisami se si libera"`
-                                  : slot.reason || "Clicca per selezionare questo orario"
+                                isPast
+                                  ? "Orario già trascorso"
+                                  : slot.status === "UNAVAILABLE"
+                                    ? `${slot.reason || "Slot occupato"} — Clicca per attivare "Avvisami se si libera"`
+                                    : slot.reason || "Clicca per selezionare questo orario"
                               }
-                              disabled={slot.status === "PENDING_APPROVAL"}
+                              disabled={isPast || slot.status === "PENDING_APPROVAL"}
                               onClick={handleSlotClick}
                             >
                               <div>{hourLabel}</div>
@@ -588,24 +596,26 @@ export default function CenterBookingPage() {
                                   gap: "0.2rem",
                                 }}
                               >
-                                {isSelected
-                                  ? "Selezionato"
-                                  : isCoveredBySpan
-                                    ? effectiveDurationMinutes === 90
-                                      ? "+30 min"
-                                      : "+1h"
-                                    : slot.status === "AVAILABLE"
-                                      ? "Libero"
-                                      : slot.status === "PENDING_APPROVAL"
-                                        ? "In attesa"
-                                        : activeAlert
-                                          ? (
-                                            <>
-                                              <Bell size={11} aria-hidden="true" />
-                                              Avviso
-                                            </>
-                                          )
-                                          : "Occupato"}
+                                {isPast
+                                  ? "Passato"
+                                  : isSelected
+                                    ? "Selezionato"
+                                    : isCoveredBySpan
+                                      ? effectiveDurationMinutes === 90
+                                        ? "+30 min"
+                                        : "+1h"
+                                      : slot.status === "AVAILABLE"
+                                        ? "Libero"
+                                        : slot.status === "PENDING_APPROVAL"
+                                          ? "In attesa"
+                                          : activeAlert
+                                            ? (
+                                              <>
+                                                <Bell size={11} aria-hidden="true" />
+                                                Avviso
+                                              </>
+                                            )
+                                            : "Occupato"}
                               </div>
                             </button>
                           );

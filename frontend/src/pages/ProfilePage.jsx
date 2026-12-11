@@ -58,6 +58,7 @@ export default function ProfilePage() {
   const [notifyOpenMatches, setNotifyOpenMatches] = useState(true);
   const [telegramChatId, setTelegramChatId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [message, setMessage] = useState({ type: "", text: "" });
 
   useEffect(() => {
@@ -106,8 +107,14 @@ export default function ProfilePage() {
   };
 
   const handleLogout = async () => {
-    await logout();
-    navigate("/");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate("/");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   if (!user) {
@@ -362,10 +369,11 @@ export default function ProfilePage() {
           type="button"
           className="btn btn-logout-red btn-lg"
           style={{ width: "100%" }}
+          disabled={loggingOut}
           onClick={handleLogout}
         >
           <LogOut size={18} />
-          Esci
+          {loggingOut ? "Uscita in corso..." : "Esci"}
         </button>
       </div>
     </div>

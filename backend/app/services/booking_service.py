@@ -593,8 +593,12 @@ class BookingService:
             .filter(PitchConfig.id == payload.pitch_config_id)
             .first()
         )
-        if config is None:
-            raise NotFoundError("Configurazione campo non trovata")
+        if (
+            config is None
+            or not config.is_active
+            or config.physical_pitch.center.partnership_status != PartnershipStatus.APPROVED
+        ):
+            raise NotFoundError("Configurazione campo non trovata o centro non approvato")
 
         now_utc = datetime.now(timezone.utc)
         if payload.end_time <= now_utc:

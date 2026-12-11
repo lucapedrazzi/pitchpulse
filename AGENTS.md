@@ -27,7 +27,7 @@ Questo file definisce le convenzioni e i vincoli del progetto **PitchPulse** (te
 
 - **Service Layer & Thin Routers**: la logica applicativa di centri e prenotazioni risiede in `backend/app/services/center_service.py` (`CenterService`) e `backend/app/services/booking_service.py` (`BookingService`), che sollevano eccezioni di dominio (`DomainError`, `SlotConflictError`, `NotFoundError`, `ForbiddenError`, `ConflictError`, `BusinessRuleError` in `backend/app/services/exceptions.py`) tradotte globalmente in `main.py`.
 - **Sicurezza, Cookie HttpOnly & Upload**: autenticazione via cookie `HttpOnly` + `SameSite=Lax` (`pp_access_token` a breve durata + `pp_refresh_token` su `/api/auth`, con `/api/auth/session`, `/api/auth/refresh`, `/api/auth/logout` e supporto Bearer per Swagger/test), rate limiting in-memory (`rate_limiter.py`) sugli endpoint `/api/auth/*`, e verifica dei magic bytes reali (`detect_image_format` in `tickets.py`) sugli upload immagini.
-- **Migrazioni & Resilienza Frontend**: schema versionato in `backend/alembic/` (`alembic upgrade head`, revisione iniziale `0001_initial_schema`) mantenendo `create_all` + `ALTER TABLE` idempotenti al boot locale; frontend protetto da `ErrorBoundary.jsx` attorno ad `<App />`.
+- **Migrazioni & Resilienza Frontend**: schema versionato in `backend/alembic/` (`alembic upgrade head`, revisioni `0001_initial_schema` e `0002_skill_level_and_slot_alerts`) mantenendo `create_all` + `ALTER TABLE` idempotenti al boot locale; frontend protetto da `ErrorBoundary.jsx` attorno ad `<App />`.
 
 ## 4. Stack & Ambiente Locale (Windows)
 - **Backend**: `backend/` — Python 3.12+, FastAPI (ASGI), SQLAlchemy 2.0, Alembic, Pydantic v2, `bcrypt`, `pyjwt`, `httpx`, `pytest` (`backend/tests/`).
