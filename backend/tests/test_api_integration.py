@@ -193,6 +193,9 @@ class ApiIntegrationTestCase(unittest.TestCase):
         resp = self.client.get("/health")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"status": "ok", "service": "pitchpulse-api"})
+        self.assertEqual(resp.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(resp.headers.get("x-frame-options"), "SAMEORIGIN")
+        self.assertEqual(resp.headers.get("referrer-policy"), "strict-origin-when-cross-origin")
 
     def test_booking_creation_and_modular_conflict_409(self) -> None:
         start_iso, end_iso = self._future_slot(18)
@@ -941,6 +944,92 @@ class ApiIntegrationTestCase(unittest.TestCase):
             spa_resp = self.client.get("/centers/1")
             self.assertEqual(spa_resp.status_code, 200)
             self.assertIn("text/html", spa_resp.headers.get("content-type", ""))
+
+        # Verifica idempotenza e creazione automatica dati demo futuri (seed.py)
+        from app.models.booking import Booking
+        from app.models.enums import BookingStatus
+        from app.seed import ensure_fresh_demo_bookings
+
+        db = self.SessionTesting()
+        try:
+            u1 = User(
+                email="luca@studenti.unimore.it",
+                password_hash=hash_password("pitchpulse123"),
+                full_name="Luca Demo",
+                role=UserRole.PLAYER,
+            )
+            u2 = User(
+                email="matteo@studenti.unimore.it",
+                password_hash=hash_password("pitchpulse123"),
+                full_name="Matteo Demo",
+                role=UserRole.PLAYER,
+            )
+            cfg_5 = PitchConfig(
+                physical_pitch_id=self.pitch_id,
+                label="Campo Calcetto B (Calcio a 5)",
+                format=5,
+                split_group=SplitGroup.SINGLE_5,
+                zone_start=0,
+                zone_end=100,
+                requires_approval=False,
+                price_per_hour=50.0,
+                is_active=True,
+            )
+            cfg_7n = PitchConfig(
+                physical_pitch_id=self.pitch_id,
+                label="Campo Centrale A — Metà Nord (Calcio a 7)",
+                format=7,
+                split_group=SplitGroup.SPLIT_2X7,
+                zone_start=0,
+                zone_end=50,
+                requires_approval=True,
+                price_per_hour=75.0,
+                is_active=True,
+            )
+            db.add_all([u1, u2, cfg_5, cfg_7n])
+            db.flush()
+
+            past_start = datetime.now(timezone.utc) - timedelta(days=2)
+            db.add(
+                Booking(
+                    pitch_config_id=cfg_5.id,
+                    organizer_id=u1.id,
+                    start_time=past_start,
+                    end_time=past_start + timedelta(hours=1),
+                    status=BookingStatus.CONFIRMED,
+                    open_lobby=True,
+                    missing_players=2,
+                )
+            )
+            db.commit()
+
+            self.assertTrue(ensure_fresh_demo_bookings(db))
+            db.commit()
+
+            now_utc = datetime.now(timezone.utc)
+            future_lobbies = (
+                db.query(Booking)
+                .filter(
+                    Booking.status == BookingStatus.CONFIRMED,
+                    Booking.open_lobby.is_(True),
+                    Booking.missing_players > 0,
+                    Booking.end_time >= now_utc,
+                )
+                .count()
+            )
+            future_pending = (
+                db.query(Booking)
+                .filter(
+                    Booking.status == BookingStatus.PENDING_APPROVAL,
+                    Booking.end_time >= now_utc,
+                )
+                .count()
+            )
+            self.assertEqual(future_lobbies, 1)
+            self.assertEqual(future_pending, 1)
+            self.assertFalse(ensure_fresh_demo_bookings(db))
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":

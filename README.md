@@ -47,8 +47,8 @@ flowchart TB
         Obs["MatchEventPublisher (Observer Pattern)"]
     end
 
-    subgraph Storage["Persistenza Dati (Docker)"]
-        DB[("PostgreSQL 16 + Adminer")]
+    subgraph Storage["Persistenza Dati (Docker / Neon)"]
+        DB[("PostgreSQL 16 (Docker / Neon Serverless)")]
         Media["Upload Foto Guasti (/uploads)"]
     end
 
@@ -78,8 +78,8 @@ flowchart TB
 * **Frontend**: **React 18 + Vite + CSS Custom Design System (`index.css`) + Leaflet + Lucide Icons** — SPA reattiva su **10 viste principali** (Home con hero panoramica, Mappa Modena, Prenotazione Centro, Le mie prenotazioni, Profilo (`/profile`, con pulsante rosso `Esci` in fondo), Manca il Decimo, Guasti, Gestore, Admin, Login/Registrazione) protetta da `ErrorBoundary.jsx`, con navbar compatta (campanella notifiche e solo nome giocatore in alto a destra sulla stessa riga del brand, separati su mobile/tablet dai link delle pagine con una linea sottile), tema chiaro bianco/azzurro elettrico, widget meteo orario giorno/notte (`WeatherWidget.jsx`), autenticazione Google (`GoogleAuthButton.jsx`), esportazione eventi su Google Calendar (`GoogleCalendarButton.jsx` + `src/utils/calendar.js`) e conversione centralizzata degli orari in fuso italiano `Europe/Rome` (`src/utils/datetime.js`) sopra API UTC.
 * **Backend**: **Python + FastAPI (ASGI) + SQLAlchemy 2.0 + Alembic + Pydantic v2**  
   * *Trade-off vs Flask (WSGI)*: scelto **FastAPI** su standard asincrono ASGI per supportare nativamente **WebSocket** persistenti, chiamate HTTP non bloccanti (`httpx`) verso Open-Meteo / MET Norway e Telegram, e validazione automatica dei payload (incluso stripping degli spazi e serializzazione UTC). Architettura a **Service Layer** (`BookingService`, `CenterService` + `DomainError` handler globale) per mantenere router sottili e testabili.
-  * **Sicurezza**: sessioni con **cookie `HttpOnly` (`SameSite=Lax`)** a doppio token (`Access` breve + `Refresh` con endpoint `/api/auth/session`, `/api/auth/refresh`, `/api/auth/logout`, zero token in `localStorage`), **rate limiting** sugli endpoint `/api/auth/*` (`429 Too Many Requests`), blocco auto-registrazione `PLATFORM_ADMIN` e verifica dei **magic bytes reali** (JPEG/PNG/WEBP) sugli upload foto guasti.
-* **Database**: **PostgreSQL 16** (via Docker)  
+  * **Sicurezza**: sessioni con **cookie `HttpOnly` (`SameSite=Lax`)** a doppio token (`Access` breve + `Refresh` con endpoint `/api/auth/session`, `/api/auth/refresh`, `/api/auth/logout`, zero token in `localStorage`), **rate limiting** sugli endpoint `/api/auth/*` (`429 Too Many Requests`), blocco auto-registrazione `PLATFORM_ADMIN`, **HTTP security headers** (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) e verifica dei **magic bytes reali** (JPEG/PNG/WEBP) sugli upload foto guasti.
+* **Database**: **PostgreSQL 16** (Docker in locale, **Neon Serverless** in produzione)  
   * *Trade-off vs NoSQL / SQLite*: scelto un RDBMS per garantire integrità referenziale tra centri, terreni fisici, configurazioni divisibili e prenotazioni, e per prevenire *race condition* e *phantom read* tramite **transazioni ACID** e lock a livello di riga (`SELECT ... FOR UPDATE`).
 * **Design Pattern Applicati (Architettura Pulita & Estendibile)**:
   1. **Observer** (`backend/app/services/match_observer.py`): `MatchEventPublisher` (*Subject*) disaccoppia i router delle prenotazioni dai canali di notifica emettendo `LobbyOpenedEvent` verso `RoleMatchNotificationObserver` e `LobbyBroadcastObserver`; `SlotEventPublisher` emette `SlotFreedEvent` verso `SlotFreedNotificationObserver` per la funzione *"Avvisami se si libera"* (`POST /api/bookings/alerts`).
@@ -155,7 +155,7 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r requirements.txt
-# Opzionale per migrazioni versionate Alembic:
+# Opzionale per migrazioni versionate Alembic (0001_initial_schema, 0002_skill_level_and_slot_alerts):
 # alembic upgrade head
 python -m app.seed
 uvicorn app.main:app --reload --port 8000
@@ -180,6 +180,7 @@ npm run dev
 | **Admin Rete** | `admin@pitchpulse.it` | Approva/sospende centri (es. **Polisportiva Sacca** in `PENDING`) |
 
 ### 5. Eseguire i Test Automatici Backend (`pytest`)
+La suite backend comprende **28 test automatici** (`12` test unitari di dominio in `tests/test_domain_logic.py` + `16` test di integrazione HTTP in `tests/test_api_integration.py`, eseguiti anche in CI da `.github/workflows/ci.yml`):
 ```bash
 cd backend
 pytest

@@ -3,8 +3,10 @@
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
+from sqlalchemy.orm import Session
 
 from app.database import Base, SessionLocal, engine
+from app.services.conflict_engine import check_pitch_config_availability
 from app.models import (
     Booking,
     Center,
@@ -34,12 +36,114 @@ def hash_password(raw_password: str) -> str:
     return bcrypt.hashpw(raw_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
 
+def _find_next_available_slot(
+    db: Session, config: PitchConfig, base_start: datetime
+) -> tuple[datetime, datetime] | None:
+    """Trova il primo slot da 1 ora disponibile nei prossimi 7 giorni."""
+    for day_offset in range(7):
+        cand_start = base_start + timedelta(days=day_offset)
+        cand_end = cand_start + timedelta(hours=1)
+        ok, _ = check_pitch_config_availability(
+            db, config, cand_start, cand_end, lock_pitch=False
+        )
+        if ok:
+            return cand_start, cand_end
+    return None
+
+
+def ensure_fresh_demo_bookings(db: Session) -> bool:
+    """Mantiene almeno una lobby aperta e una richiesta divisione future per la demo live."""
+    now_utc = datetime.now(timezone.utc)
+    tomorrow_20 = now_utc.replace(hour=20, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    changed = False
+
+    has_future_lobby = (
+        db.query(Booking)
+        .filter(
+            Booking.status == BookingStatus.CONFIRMED,
+            Booking.open_lobby.is_(True),
+            Booking.missing_players > 0,
+            Booking.end_time >= now_utc,
+        )
+        .first()
+        is not None
+    )
+    if not has_future_lobby:
+        player_1 = db.query(User).filter(User.email == "luca@studenti.unimore.it").first()
+        cus_5_single = (
+            db.query(PitchConfig)
+            .filter(PitchConfig.label == "Campo Calcetto B (Calcio a 5)")
+            .first()
+        )
+        if player_1 is not None and cus_5_single is not None:
+            slot = _find_next_available_slot(db, cus_5_single, tomorrow_20)
+            if slot is not None:
+                slot_start, slot_end = slot
+                db.add(
+                    Booking(
+                        pitch_config_id=cus_5_single.id,
+                        organizer_id=player_1.id,
+                        start_time=slot_start,
+                        end_time=slot_end,
+                        status=BookingStatus.CONFIRMED,
+                        open_lobby=True,
+                        missing_players=2,
+                        needed_position=NeededPosition.PORTIERE,
+                        needed_roles="1 Portiere, 1 Difensore",
+                        skill_level="INTERMEDIO",
+                        price_per_player=5.0,
+                        notes="Partita tra studenti Ingegneria Unimore, livello amatoriale!",
+                    )
+                )
+                changed = True
+
+    has_future_pending = (
+        db.query(Booking)
+        .filter(
+            Booking.status == BookingStatus.PENDING_APPROVAL,
+            Booking.end_time >= now_utc,
+        )
+        .first()
+        is not None
+    )
+    if not has_future_pending:
+        player_2 = db.query(User).filter(User.email == "matteo@studenti.unimore.it").first()
+        cus_7_nord = (
+            db.query(PitchConfig)
+            .filter(PitchConfig.label == "Campo Centrale A — Metà Nord (Calcio a 7)")
+            .first()
+        )
+        if player_2 is not None and cus_7_nord is not None:
+            slot = _find_next_available_slot(db, cus_7_nord, tomorrow_20 + timedelta(days=1))
+            if slot is not None:
+                slot_start, slot_end = slot
+                db.add(
+                    Booking(
+                        pitch_config_id=cus_7_nord.id,
+                        organizer_id=player_2.id,
+                        start_time=slot_start,
+                        end_time=slot_end,
+                        status=BookingStatus.PENDING_APPROVAL,
+                        open_lobby=False,
+                        missing_players=0,
+                        notes="Richiesta divisione campo a 7 Metà Nord per torneo dipartimento",
+                    )
+                )
+                changed = True
+
+    return changed
+
+
 def run_seed() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         if db.query(User).first() is not None:
-            print("Database già popolato: nessuna modifica eseguita.")
+            if ensure_fresh_demo_bookings(db):
+                db.commit()
+                print("Dati demo futuri aggiornati (bacheca/richiesta divisione).")
+            else:
+                print("Database già popolato: nessuna modifica eseguita.")
             return
 
         demo_pw = hash_password("pitchpulse123")
@@ -364,6 +468,7 @@ def run_seed() -> None:
             missing_players=2,
             needed_position=NeededPosition.PORTIERE,
             needed_roles="1 Portiere, 1 Difensore",
+            skill_level="INTERMEDIO",
             price_per_player=5.0,
             notes="Partita tra studenti Ingegneria Unimore, livello amatoriale!",
         )
